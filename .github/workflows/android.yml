@@ -58,16 +58,23 @@ jobs:
       - name: Icône de l'application
         continue-on-error: true
         run: |
-          if [ -f icon-512.png ]; then
-            R=android/app/src/main/res
-            rm -rf "$R/mipmap-anydpi-v26"
-            for s in "mdpi 48" "hdpi 72" "xhdpi 96" "xxhdpi 144" "xxxhdpi 192"; do
-              set -- $s
-              rm -f "$R/mipmap-$1"/ic_launcher*
-              convert icon-512.png -resize "${2}x${2}" "$R/mipmap-$1/ic_launcher.png"
-              cp "$R/mipmap-$1/ic_launcher.png" "$R/mipmap-$1/ic_launcher_round.png"
-            done
-          fi
+          pip install pillow
+          python3 - <<'PY'
+          from PIL import Image
+          import glob, os, shutil
+          R = "android/app/src/main/res"
+          src = Image.open("icon-512.png").convert("RGBA")
+          shutil.rmtree(R + "/mipmap-anydpi-v26", ignore_errors=True)
+          for d, s in {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}.items():
+              folder = R + "/mipmap-" + d
+              for f in glob.glob(folder + "/ic_launcher*"):
+                  os.remove(f)
+              im = src.resize((s, s), Image.LANCZOS)
+              im.save(folder + "/ic_launcher.png")
+              im.save(folder + "/ic_launcher_round.png")
+          print("Icônes créées")
+          PY
+          ls android/app/src/main/res/mipmap-*
 
       - name: Compiler l'APK
         working-directory: android
