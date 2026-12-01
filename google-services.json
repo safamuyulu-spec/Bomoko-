@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "730767673351",
+    "project_id": "bomoko-45a12",
+    "storage_bucket": "bomoko-45a12.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:730767673351:android:e600aad8639448fca002a2",
+        "android_client_info": {
+          "package_name": "Com.bomoko.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBcBqo1xwYFpXHQuPhV6poXUv0G8g0jm20"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
