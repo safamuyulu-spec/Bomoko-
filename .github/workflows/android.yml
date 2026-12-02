@@ -1,4 +1,3 @@
-
 name: Build Android APK
 
 on:
@@ -8,6 +7,7 @@ on:
       - ".github/workflows/android.yml"
       - "capacitor.config.json"
       - "package.json"
+      - "google-services.json"
 
 permissions:
   contents: write
@@ -41,21 +41,28 @@ jobs:
           <div><h1 style="color:#4CC9A0">Bomoko</h1><p>Connexion internet nécessaire.<br>Vérifie ton réseau puis relance l’application.</p></div></body></html>
           HTML
 
+      - name: Vérifier google-services.json (Firebase)
+        run: |
+          test -f google-services.json || { echo "ERREUR : google-services.json est absent du dépôt"; exit 1; }
+          jq -e '.client[].client_info.android_client_info.package_name | select(. == "com.bomoko.app")' google-services.json \
+            || { echo "ERREUR : le nom du package dans google-services.json n'est pas com.bomoko.app"; exit 1; }
+
       - name: Créer le projet Android
         run: |
           npx cap add android
+          cp google-services.json android/app/google-services.json
           npx cap sync android
 
       - name: Autorisations (caméra, micro, vibreur)
         run: |
           M=android/app/src/main/AndroidManifest.xml
-          for p in CAMERA RECORD_AUDIO MODIFY_AUDIO_SETTINGS VIBRATE; do
+          for p in CAMERA RECORD_AUDIO MODIFY_AUDIO_SETTINGS VIBRATE POST_NOTIFICATIONS; do
             sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.${p}\" />\n</manifest>#" "$M"
           done
           sed -i 's#</manifest>#    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <uses-feature android:name="android.hardware.microphone" android:required="false" />\n</manifest>#' "$M"
           cat "$M"
 
-      - name: Icône de l'application
+      - name: Icône de l'application et des notifications
         continue-on-error: true
         run: |
           pip install pillow
@@ -73,8 +80,25 @@ jobs:
               im.save(folder + "/ic_launcher.png")
               im.save(folder + "/ic_launcher_round.png")
           print("Icônes créées")
+          # Petite icône blanche pour la barre de notifications (le « B » seulement)
+          mono = Image.new("RGBA", src.size, (255, 255, 255, 0))
+          sp, mp = src.load(), mono.load()
+          for y in range(src.size[1]):
+              for x in range(src.size[0]):
+                  r, g, b, a = sp[x, y]
+                  if a > 0 and (r + g + b) / 3 > 200:
+                      mp[x, y] = (255, 255, 255, 255)
+          for d, s in {"mdpi": 24, "hdpi": 36, "xhdpi": 48, "xxhdpi": 72, "xxxhdpi": 96}.items():
+              os.makedirs(R + "/drawable-" + d, exist_ok=True)
+              mono.resize((s, s), Image.LANCZOS).save(R + "/drawable-" + d + "/ic_stat_bomoko.png")
+          M = "android/app/src/main/AndroidManifest.xml"
+          t = open(M, encoding="utf-8").read()
+          meta = '    <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_bomoko" />\n'
+          if "default_notification_icon" not in t:
+              t = t.replace("</application>", meta + "</application>")
+              open(M, "w", encoding="utf-8").write(t)
+          print("Icône de notification créée")
           PY
-          ls android/app/src/main/res/mipmap-*
 
       - name: Compiler l'APK
         working-directory: android
