@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-11-26a">
+<meta name="app-version" content="2026-11-28a">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -88,6 +88,7 @@ textarea{font:inherit}
 </style>
 </head>
 <body>
+<div id="app"></div>
 <script src="https://download.agora.io/sdk/release/AgoraRTC_N-4.22.2.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
@@ -325,6 +326,7 @@ async function start() {
   flushOutbox();
   refreshOrderBadge(); if (!window.__ob) window.__ob = setInterval(refreshOrderBadge, 30000);
   listenCalls();
+  initPush();
   listView();
   if (pendingShop) { const sl = pendingShop; pendingShop = null; history.replaceState(null, "", location.pathname); setTimeout(() => shopView(sl, listView), 300); }
   if (pendingChannel) { const sl = pendingChannel, code = pendingInvite; pendingChannel = pendingInvite = null; history.replaceState(null, "", location.pathname); setTimeout(() => openChannelBySlug(sl, code), 300); }
@@ -834,6 +836,47 @@ function listenCalls() {
   check();
 }
 function stopCalls() { if (callChan) { sb.removeChannel(callChan); callChan = null; } clearInterval(callPoll); }
+
+// ---------- Notifications (application Android) ----------
+const PN = () => (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.PushNotifications) || null;
+let pushReady = false;
+async function openConvById(cid) {
+  const { data: c } = await sb.from("conversations").select("id,is_group,name").eq("id", cid).maybeSingle();
+  if (!c) return;
+  let title = c.name || "Groupe", url = null;
+  if (!c.is_group) {
+    const { data: m } = await sb.from("conversation_members").select("profiles(display_name,avatar_url)").eq("conversation_id", cid).neq("user_id", me.id).limit(1);
+    title = (m && m[0] && m[0].profiles && m[0].profiles.display_name) || "Discussion";
+    url = m && m[0] && m[0].profiles ? m[0].profiles.avatar_url : null;
+  }
+  chatView(c, title, url);
+}
+async function initPush() {
+  const pn = PN();
+  if (!pn || !window.Capacitor.isNativePlatform || !window.Capacitor.isNativePlatform()) return;
+  try {
+    if (!pushReady) {
+      pushReady = true;
+      await pn.addListener("registration", async t => {
+        LS.set("fcm", t.value);
+        await sb.rpc("register_device", { p_token: t.value, p_platform: "android" });
+      });
+      await pn.addListener("registrationError", () => {});
+      await pn.addListener("pushNotificationActionPerformed", a => {
+        const d = (a && a.notification && a.notification.data) || {};
+        if (me && d.type === "message" && d.conversation_id) openConvById(d.conversation_id);
+      });
+      try {
+        await pn.createChannel({ id: "messages", name: "Messages", description: "Nouveaux messages", importance: 4, visibility: 1, vibration: true });
+        await pn.createChannel({ id: "calls", name: "Appels", description: "Appels entrants", importance: 5, visibility: 1, vibration: true });
+      } catch (e) {}
+    }
+    let st = await pn.checkPermissions();
+    if (st.receive === "prompt" || st.receive === "prompt-with-rationale") st = await pn.requestPermissions();
+    if (st.receive === "granted") await pn.register();
+    else toast("Active les notifications de Bomoko dans les réglages du téléphone pour recevoir les appels et les messages.");
+  } catch (e) {}
+}
 
 // ---------- Fichiers, contacts partagés et codes QR ----------
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1404,7 +1447,7 @@ function profView() {
         ...[["help", "Aide"], ["privacy", "Politique de confidentialité"], ["terms", "Conditions d’utilisation"]].map(([k, t]) =>
           h("button", { class: "btn alt", style: "text-align:left;padding:0", onclick: () => legalView(k, profView) }, t)),
         h("div", { class: "mut", style: "font-size:12px;margin-top:4px" }, "Version " + (APP_VERSION || ""))),
-      h("button", { class: "btn alt", onclick: () => { LS.clear(); sb.auth.signOut(); } }, "Se déconnecter")),
+      h("button", { class: "btn alt", onclick: async () => { const t = LS.get("fcm"); if (t) { try { await sb.rpc("unregister_device", { p_token: t }); } catch (e) {} } LS.clear(); sb.auth.signOut(); } }, "Se déconnecter")),
     tabs("p"));
 }
 
@@ -2483,24 +2526,5 @@ sb.auth.onAuthStateChange((ev, s) => {
   if (!me || me.offline) { me = s.user; setTimeout(start, 0); }
 });
 </script>
-  <script>
-// --- BOMOKO AI comme contact Meta AI ---
-function addBomokoAI(){
-  const app = document.getElementById("app");
-  if(!app) return;
-  if(app.querySelector('[data-chat]')) return;
-  if(app.querySelector('#bomoko-ai-row')) return;
-  const firstRow = app.querySelector('button.row');
-  if(!firstRow || !firstRow.parentNode) return;
-  const row = document.createElement('button');
-  row.id = 'bomoko-ai-row';
-  row.className = 'row';
-  row.style.borderBottom = '1px solid #2A2926';
-  row.innerHTML = '<div class="av" style="background:#16a34a;color:white;font-size:22px">🤖</div><div class="grow"><div style="display:flex;justify-content:space-between"><b>Bomoko AI ✓</b><span class="mut">Maintenant</span></div><div class="mut ell">Je suis là pour vous aider... Pose-moi une question !</div></div>';
-  row.onclick = () => { window.location.href = 'ai.html'; };
-  firstRow.parentNode.insertBefore(row, firstRow);
-}
-setInterval(addBomokoAI, 800);
-  </script>
 </body>
 </html>
