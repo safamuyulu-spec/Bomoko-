@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-11-28a">
+<meta name="app-version" content="2026-12-07-bomoko-ai-ui">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -85,6 +85,14 @@ textarea{font:inherit}
 :root[data-bg="savane"] .body[data-chat]{background-image:linear-gradient(180deg,rgba(242,169,0,.14),transparent 45%)}
 :root[data-bg="nuit"] .body[data-chat]{background-image:radial-gradient(circle at 20% 10%,rgba(143,176,255,.18),transparent 45%),radial-gradient(circle at 80% 90%,rgba(122,63,176,.22),transparent 45%)}
 .toast{position:absolute;left:16px;right:16px;bottom:90px;background:var(--ink);color:#111;padding:12px 14px;border-radius:12px;font-size:14px}
+
+.ai-row{border-bottom:1px solid var(--line);background:linear-gradient(90deg,rgba(76,201,160,.12),transparent);padding-top:14px;padding-bottom:14px}
+.ai-avatar{background:linear-gradient(135deg,#0F6B4F,#4CC9A0);color:#fff;font-size:22px}
+.ai-note{margin:12px;padding:11px 13px;border:1px solid var(--line);border-radius:12px;background:var(--bar);color:var(--mut);font-size:13px}
+.ai-bubble{max-width:88%;padding:11px 14px;border-radius:16px 16px 16px 4px;background:var(--bub);overflow-wrap:anywhere;white-space:pre-wrap}
+.ai-bubble.me{align-self:flex-end;background:var(--g);color:#fff;border-radius:16px 16px 4px 16px}
+.ai-suggest{border:1px solid var(--in);border-radius:18px;padding:8px 12px;background:none;color:var(--gl);font-size:13px}
+
 </style>
 </head>
 <body>
@@ -334,6 +342,70 @@ async function start() {
   if (addId && UUID_RE.test(addId)) { history.replaceState(null, "", location.pathname); setTimeout(() => friendSheet(addId), 300); }
 }
 
+// ---------- Bomoko AI : interface préparée, moteur IA à connecter ----------
+// Cette première étape ajoute l'espace de discussion sans appeler d'API payante.
+function bomokoAIView() {
+  stop();
+  const key = "bomoko-ai-chat:" + me.id;
+  let history = LS.get(key) || [];
+  const list = h("div", { class: "msgs", style: "gap:12px" });
+  const box = h("div", { class: "body", style: "display:flex;flex-direction:column" }, list);
+  const inp = h("input", { class: "inp", "aria-label": "Écrire à Bomoko AI", placeholder: "Pose une question à Bomoko AI…", maxlength: 2000 });
+  const send = h("button", { class: "btn", style: "padding:0 14px" }, "Envoyer");
+
+  const paint = () => {
+    list.replaceChildren();
+    if (!history.length) {
+      list.append(
+        h("div", { style: "display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;padding:28px 12px" },
+          h("div", { class: "av ai-avatar", style: "width:72px;height:72px;font-size:30px" }, "✦"),
+          h("div", { style: "font-size:22px;font-weight:600" }, "Bonjour, je suis Bomoko AI"),
+          h("div", { class: "mut", style: "max-width:300px" }, "Ton assistant personnel dans Bomoko. Tu pourras bientôt poser tes questions et obtenir de l’aide pour utiliser l’application.")
+        ),
+        h("div", { class: "ai-note" }, "Version de préparation : l’interface est prête, mais le moteur d’intelligence artificielle n’est pas encore connecté.")
+      );
+      return;
+    }
+    list.append(h("div", { class: "ai-note" }, "Bomoko AI · interface en préparation — les réponses automatiques ne sont pas encore activées."));
+    history.forEach(m => list.append(h("div", { class: "ai-bubble" + (m.role === "user" ? " me" : "") }, m.text)));
+    box.scrollTop = box.scrollHeight;
+  };
+
+  const suggestions = h("div", { style: "display:flex;gap:8px;overflow-x:auto;padding:8px 12px" },
+    ...["Comment utiliser Bomoko ?", "Comment créer ma boutique ?", "Aide-moi avec mon compte"].map(t =>
+      h("button", { class: "ai-suggest", onclick: () => { inp.value = t; submit(); } }, t)
+    )
+  );
+
+  const submit = () => {
+    const value = inp.value.trim();
+    if (!value) return;
+    history.push({ role: "user", text: value });
+    history.push({ role: "assistant", text: "Merci pour ta question. Mon moteur IA n’est pas encore connecté. Pour le moment, nous préparons l’interface de Bomoko AI sans frais d’API. Dès que la connexion sera configurée, je pourrai te répondre réellement." });
+    history = history.slice(-80);
+    LS.set(key, history);
+    inp.value = "";
+    paint();
+  };
+
+  send.onclick = submit;
+  inp.addEventListener("keydown", e => { if (e.key === "Enter") submit(); });
+  show(
+    h("div", { class: "top" },
+      h("button", { class: "btn alt", "aria-label": "Retour aux discussions", style: "padding:0 8px", onclick: listView }, "←"),
+      h("div", { class: "av ai-avatar", style: "width:40px;height:40px" }, "✦"),
+      h("div", { style: "flex:1;min-width:0" },
+        h("div", { style: "font-weight:600" }, "Bomoko AI"),
+        h("div", { class: "mut", style: "font-size:12px" }, "Assistant personnel · en préparation")
+      )
+    ),
+    box,
+    suggestions,
+    h("div", { class: "bar" }, inp, send)
+  );
+  paint();
+}
+
 // ---------- Liste des discussions ----------
 async function listView() {
   stop();
@@ -342,7 +414,13 @@ async function listView() {
     h("button", { class: "fab", "aria-label": "Nouvelle discussion", onclick: newView }, "+"), tabs("l"));
   sb.from("friendships").select("id", { count: "exact", head: true }).eq("addressee_id", me.id).eq("status", "pending")
     .then(r => { const b = document.getElementById("fb"); if (b && r.count) b.textContent = "Amis (" + r.count + ")"; });
-  const drawList = items => body.replaceChildren(...items.map(i => h("button", { class: "row", onclick: () => chatView(i.c, i.title, i.url) },
+  const assistantRow = h("button", { class: "row ai-row", onclick: bomokoAIView },
+    h("div", { class: "av ai-avatar" }, "✦"),
+    h("div", { class: "grow" },
+      h("div", { class: "ell", style: "font-weight:600" }, "Bomoko AI"),
+      h("div", { class: "mut ell" }, "Ton assistant personnel · En préparation")),
+    h("div", { class: "mut", style: "font-size:12px" }, "IA"));
+  const drawList = items => body.replaceChildren(assistantRow, ...items.map(i => h("button", { class: "row", onclick: () => chatView(i.c, i.title, i.url) },
     av(i.title, i.url),
     h("div", { class: "grow" },
       h("div", { class: "ell", style: "font-weight:600" }, i.title, i.v ? badge() : null),
@@ -353,7 +431,7 @@ async function listView() {
   const { data: mine, error } = await withTimeout(sb.from("conversation_members")
     .select("conversation_id,conversations(id,is_group,name,created_at)").eq("user_id", me.id), 10000);
   if (error) { if (!(cachedList && cachedList.length)) body.replaceChildren(h("p", { class: "err pad" }, "Impossible de charger tes discussions. Vérifie ta connexion.")); return; }
-  if (!mine.length) { body.replaceChildren(h("p", { class: "mut pad" }, "Aucune discussion pour le moment. Appuie sur + pour ajouter des amis et commencer à discuter.")); return; }
+  if (!mine.length) { body.replaceChildren(assistantRow, h("p", { class: "mut pad" }, "Aucune discussion pour le moment. Appuie sur + pour ajouter des amis et commencer à discuter.")); return; }
   const ids = mine.map(m => m.conversation_id);
   const [mem, last] = await Promise.all([
     sb.from("conversation_members").select("conversation_id,user_id,profiles(display_name,avatar_url,verified)").in("conversation_id", ids),
