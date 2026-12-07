@@ -128,7 +128,8 @@ function h(t, a, ...k) {
   for (const c of k.flat()) if (c != null && c !== false) e.append(c);
   return e;
 }
-const show = (...n) => $.replaceChildren(...n);
+let atHome = false;
+const show = (...n) => { atHome = false; $.replaceChildren(...n); };
 let chatPend = null;
 const stop = () => { if (chan) { sb.removeChannel(chan); chan = null; } clearInterval(poll); chatPend = null; };
 const ini = s => (s || "?").trim().charAt(0).toUpperCase();
@@ -412,6 +413,7 @@ async function listView() {
   const body = h("div", { class: "body" }, h("p", { class: "mut pad" }, "Chargement…"));
   show(h("div", { class: "top" }, h("h1", { class: "logo" }, "Bomoko"), h("button", { id: "fb", class: "btn alt", style: "margin-left:auto;padding:0 10px", onclick: newView }, "Amis")), body,
     h("button", { class: "fab", "aria-label": "Nouvelle discussion", onclick: newView }, "+"), tabs("l"));
+  atHome = true;
   sb.from("friendships").select("id", { count: "exact", head: true }).eq("addressee_id", me.id).eq("status", "pending")
     .then(r => { const b = document.getElementById("fb"); if (b && r.count) b.textContent = "Amis (" + r.count + ")"; });
   const assistantRow = h("button", { class: "row ai-row", onclick: bomokoAIView },
@@ -2584,6 +2586,30 @@ function productForm(s, pr, done) {
 
 // ---------- Installation sur l'écran d'accueil ----------
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+// ---------- Bouton retour du téléphone ----------
+// L'app est une seule page : on garde une entrée d'historique "de réserve"
+// pour que Retour revienne à l'écran précédent au lieu de quitter l'app.
+let exitArmed = false;
+const armBack = () => history.pushState({ bomoko: 1 }, "");
+armBack();
+window.addEventListener("popstate", () => {
+  if (!me) return;                                   // connexion : comportement normal
+  const ovs = $.querySelectorAll(".ov");
+  if (ovs.length) {                                  // fenêtre ouverte : on la ferme
+    const top = ovs[ovs.length - 1];
+    armBack();
+    if (top.getAttribute("role")) return;            // appel en cours : on ne ferme pas
+    const x = [...top.querySelectorAll("button")].find(b => /^(Fermer|✕)$/.test((b.getAttribute("aria-label") || b.textContent || "").trim()));
+    if (x) x.click(); else top.remove();
+    return;
+  }
+  if (!atHome) { armBack(); listView(); return; }    // autre écran : retour aux discussions
+  if (exitArmed) { history.back(); return; }         // 2e appui sur l'accueil : on quitte
+  exitArmed = true; armBack();
+  toast("Appuie encore une fois pour quitter.");
+  setTimeout(() => { exitArmed = false; }, 2000);
+});
 
 // ---------- Démarrage ----------
 sb.auth.onAuthStateChange((ev, s) => {
