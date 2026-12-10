@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-07-bomoko-ai-ui">
+<meta name="app-version" content="2026-12-10-retour-v2">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -131,7 +131,7 @@ function h(t, a, ...k) {
   return e;
 }
 let atHome = false;
-const show = (...n) => { atHome = false; $.replaceChildren(...n); };
+const show = (...n) => { atHome = false; $.replaceChildren(...n); syncBack(); };
 let chatPend = null;
 const stop = () => { if (chan) { sb.removeChannel(chan); chan = null; } clearInterval(poll); chatPend = null; };
 const ini = s => (s || "?").trim().charAt(0).toUpperCase();
@@ -415,7 +415,7 @@ async function listView() {
   const body = h("div", { class: "body" }, h("p", { class: "mut pad" }, "Chargement…"));
   show(h("div", { class: "top" }, h("h1", { class: "logo" }, "Bomoko"), h("button", { id: "fb", class: "btn alt", style: "margin-left:auto;padding:0 10px", onclick: newView }, "Amis")), body,
     h("button", { class: "fab", "aria-label": "Nouvelle discussion", onclick: newView }, "+"), tabs("l"));
-  atHome = true;
+  atHome = true; syncBack();
   sb.from("friendships").select("id", { count: "exact", head: true }).eq("addressee_id", me.id).eq("status", "pending")
     .then(r => { const b = document.getElementById("fb"); if (b && r.count) b.textContent = "Amis (" + r.count + ")"; });
   const assistantRow = h("button", { class: "row ai-row", onclick: bomokoAIView },
@@ -2590,28 +2590,33 @@ function productForm(s, pr, done) {
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 // ---------- Bouton retour du téléphone ----------
-// L'app est une seule page : on garde une entrée d'historique "de réserve"
-// pour que Retour revienne à l'écran précédent au lieu de quitter l'app.
-let exitArmed = false;
+// Chaque écran (ou fenêtre) ouvert ajoute une entrée à l'historique, au moment
+// d'un clic de l'utilisateur ; Retour revient donc à l'écran précédent.
+let backDepth = 0, backSkip = 0, exitArmed = false;
+function syncBack() {
+  const need = me ? (atHome ? 0 : 1) + $.querySelectorAll(".ov").length : 0;
+  while (backDepth < need) history.pushState({ bk: ++backDepth }, "");
+  if (backDepth > need) { const n = backDepth - need; backDepth = need; backSkip++; history.go(-n); }
+}
+new MutationObserver(syncBack).observe($, { childList: true });
+window.addEventListener("popstate", e => {
+  if (backSkip) { backSkip--; return; }
+  backDepth = (e.state && e.state.bk) || 0;
+  if (!me) return;
+  const ovs = $.querySelectorAll(".ov"), top = ovs[ovs.length - 1];
+  if (top) {
+    if (!top.getAttribute("role")) {                 // fenêtre ouverte : on la ferme (pas pendant un appel)
+      const x = [...top.querySelectorAll("button")].find(b => /^(Fermer|✕)$/.test((b.getAttribute("aria-label") || b.textContent || "").trim()));
+      if (x) x.click(); else top.remove();
+    }
+  } else if (!atHome) listView();                    // autre écran : retour aux discussions
+  syncBack();
+});
 const CapApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
-if (CapApp) CapApp.addListener("backButton", ({ canGoBack }) => { if (canGoBack) history.back(); else CapApp.exitApp(); });
-const armBack = () => history.pushState({ bomoko: 1 }, "");
-armBack();
-window.addEventListener("popstate", () => {
-  if (!me) return;                                   // connexion : comportement normal
-  const ovs = $.querySelectorAll(".ov");
-  if (ovs.length) {                                  // fenêtre ouverte : on la ferme
-    const top = ovs[ovs.length - 1];
-    armBack();
-    if (top.getAttribute("role")) return;            // appel en cours : on ne ferme pas
-    const x = [...top.querySelectorAll("button")].find(b => /^(Fermer|✕)$/.test((b.getAttribute("aria-label") || b.textContent || "").trim()));
-    if (x) x.click(); else top.remove();
-    return;
-  }
-  if (!atHome) { armBack(); listView(); return; }    // autre écran : retour aux discussions
-  if (exitArmed) { if (CapApp) CapApp.exitApp(); else history.back(); return; }  // 2e appui : on quitte
-  exitArmed = true; armBack();
-  toast("Appuie encore une fois pour quitter.");
+if (CapApp) CapApp.addListener("backButton", () => {
+  if (backDepth > 0) { history.back(); return; }
+  if (exitArmed) { CapApp.exitApp(); return; }
+  exitArmed = true; toast("Appuie encore une fois pour quitter.");
   setTimeout(() => { exitArmed = false; }, 2000);
 });
 
