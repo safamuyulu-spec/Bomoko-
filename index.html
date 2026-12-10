@@ -102,9 +102,8 @@ textarea{font:inherit}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script>
 const $ = document.getElementById("app");
-// Adresse publique de Bomoko : dans l'APK, location.origin n'est pas le vrai site
-const IS_NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
-const SITE_URL = IS_NATIVE ? "https://safamuyulu-spec.github.io/" : location.origin + location.pathname;
+// Adresse de Bomoko (le site publié et l'APK ouvrent la même adresse)
+const SITE_URL = location.origin + location.pathname;
 { // Après une connexion Google, on retrouve le lien d'origine (boutique, code QR)
   const q = sessionStorage.getItem("bk-q");
   sessionStorage.removeItem("bk-q");
