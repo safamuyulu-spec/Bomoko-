@@ -102,6 +102,9 @@ textarea{font:inherit}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script>
 const $ = document.getElementById("app");
+// Adresse publique de Bomoko : dans l'APK, location.origin n'est pas le vrai site
+const IS_NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+const SITE_URL = IS_NATIVE ? "https://safamuyulu-spec.github.io/" : location.origin + location.pathname;
 { // Après une connexion Google, on retrouve le lien d'origine (boutique, code QR)
   const q = sessionStorage.getItem("bk-q");
   sessionStorage.removeItem("bk-q");
@@ -275,7 +278,7 @@ function authView(signup = false) {
   const nm = h("input", { class: "inp", type: "text", autocomplete: "name", maxlength: 40 });
   const err = h("div", { class: "err", role: "alert" });
   const go = h("button", { class: "btn" }, signup ? "Créer mon compte" : "Se connecter");
-  const back = location.origin + location.pathname;
+  const back = SITE_URL;
   const resend = h("button", { class: "btn alt", style: "display:none;height:40px;font-size:14px" }, "Renvoyer l’e-mail de confirmation");
   resend.onclick = async () => {
     resend.disabled = true;
@@ -1152,7 +1155,7 @@ async function userProfileView(uid, back) {
   if (shops.length) els.push(sec("Boutiques"), ...shops.map(s => shopRow(s, reload)));
   const chans = chR.data || [];
   if (chans.length) els.push(sec("Chaînes"), ...chans.map(c => chRow(c, nAbo(c.subscribers_count) + (c.category ? " · " + c.category : ""), null, () => chView(c, reload))));
-  els.push(h("button", { class: "btn alt", onclick: () => shareLink(location.origin + location.pathname + "?add=" + uid, p.display_name) }, "Partager ce profil"));
+  els.push(h("button", { class: "btn alt", onclick: () => shareLink(SITE_URL + "?add=" + uid, p.display_name) }, "Partager ce profil"));
   if (rel && rel.status === "accepted") els.push(h("button", { class: "btn alt", style: "color:#FF8A80", onclick: () => { if (confirm("Retirer " + p.display_name + " de tes amis ?")) act(() => sb.from("friendships").delete().eq("id", rel.id), "Ami retiré."); } }, "Retirer des amis"));
   body.replaceChildren(...els);
 }
@@ -1162,7 +1165,7 @@ async function friendSheet(uid, back) { return userProfileView(uid, back || list
 
 // Mon code QR
 function showMyQr() {
-  const link = location.origin + location.pathname + "?add=" + me.id;
+  const link = SITE_URL + "?add=" + me.id;
   const box = h("div", { style: "background:#fff;padding:12px;border-radius:14px;align-self:center;line-height:0" });
   try {
     const qr = qrcode(0, "M"); qr.addData(link); qr.make();
@@ -1535,7 +1538,7 @@ function profView() {
 const chAv = p => p ? sb.storage.from("channel-avatars").getPublicUrl(p).data.publicUrl : null;
 const CH_COLS = "id,slug,name,description,category,avatar_path,verified,subscribers_count,is_public,owner_id";
 const CH_CATS = ["Musique", "Commerce", "Église", "École", "Association", "Actualités", "Divertissement", "Autre"];
-const chLink = (slug, code) => location.origin + location.pathname + "?channel=" + slug + (code ? "&invite=" + code : "");
+const chLink = (slug, code) => SITE_URL + "?channel=" + slug + (code ? "&invite=" + code : "");
 const nAbo = n => n + (n > 1 ? " abonnés" : " abonné");
 let pendingChannel = null, pendingInvite = null;
 {
@@ -2079,7 +2082,7 @@ if (!/^[a-z0-9-]{3,30}$/.test(pendingShop)) pendingShop = null;
 const SHOP_CATS = ["Alimentation", "Mode et beauté", "Électronique", "Maison", "Artiste / musique", "Éducation", "Église / association", "Services", "Autre"];
 const money = (v, cur) => cur === "CDF" ? Math.round(v).toLocaleString("fr") + " FC" : Number(v).toLocaleString("fr", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + " $";
 const slugify = t => t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
-const shopLink = slug => location.origin + location.pathname + "?shop=" + slug;
+const shopLink = slug => SITE_URL + "?shop=" + slug;
 // Adresse du service d'aperçu des liens (Cloudflare Worker). Quand elle est renseignée,
 // les liens partagés sur Facebook, WhatsApp, etc. affichent la photo de la boutique ou du produit.
 const SHARE_BASE = "https://bomoko-partage.safamuyulu.workers.dev";
@@ -2591,6 +2594,8 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 // L'app est une seule page : on garde une entrée d'historique "de réserve"
 // pour que Retour revienne à l'écran précédent au lieu de quitter l'app.
 let exitArmed = false;
+const CapApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+if (CapApp) CapApp.addListener("backButton", ({ canGoBack }) => { if (canGoBack) history.back(); else CapApp.exitApp(); });
 const armBack = () => history.pushState({ bomoko: 1 }, "");
 armBack();
 window.addEventListener("popstate", () => {
@@ -2605,7 +2610,7 @@ window.addEventListener("popstate", () => {
     return;
   }
   if (!atHome) { armBack(); listView(); return; }    // autre écran : retour aux discussions
-  if (exitArmed) { history.back(); return; }         // 2e appui sur l'accueil : on quitte
+  if (exitArmed) { if (CapApp) CapApp.exitApp(); else history.back(); return; }  // 2e appui : on quitte
   exitArmed = true; armBack();
   toast("Appuie encore une fois pour quitter.");
   setTimeout(() => { exitArmed = false; }, 2000);
