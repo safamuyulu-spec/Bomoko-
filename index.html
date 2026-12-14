@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-14-presence-v6">
+<meta name="app-version" content="2026-12-14-recu-v8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -474,9 +474,9 @@ async function chatView(c, title, url) {
       h("button", { class: "btn alt", "aria-label": "Joindre un fichier ou un contact", style: "padding:0 8px;font-size:22px", onclick: () => attachMenu(c, add) }, "📎"), inp,
       h("button", { class: "btn alt", "aria-label": "Enregistrer un message vocal", style: "padding:0 8px;font-size:22px", onclick: () => recordVoice(c, add) }, "🎤"), send));
 
-  const names = {}, reads = {};
-  const { data: mem } = await withTimeout(sb.from("conversation_members").select("user_id,last_read_at,profiles(display_name,status,verified)").eq("conversation_id", c.id), 6000);
-  for (const m of mem || []) { names[m.user_id] = m.profiles?.display_name || ""; reads[m.user_id] = m.last_read_at; }
+  const names = {}, reads = {}, delivs = {};
+  const { data: mem } = await withTimeout(sb.from("conversation_members").select("*,profiles(display_name,status,verified)").eq("conversation_id", c.id), 6000);
+  for (const m of mem || []) { names[m.user_id] = m.profiles?.display_name || ""; reads[m.user_id] = m.last_read_at; delivs[m.user_id] = m.last_delivered_at; }
   if (!c.is_group) sub.textContent = (mem || []).find(m => m.user_id !== me.id)?.profiles?.status || "";
   { const other = (mem || []).find(m => m.user_id !== me.id);
     if (!c.is_group && other) { hdr.style.cursor = "pointer"; hdr.setAttribute("role", "button"); hdr.onclick = () => userProfileView(other.user_id, () => chatView(c, title, url)); } }
@@ -535,11 +535,13 @@ async function chatView(c, title, url) {
   let loaded = false;
   const ticks = new Map();
   const refreshTicks = () => {
-    const others = Object.entries(reads).filter(([u]) => u !== me.id).map(([, t]) => t);
-    const upTo = profile?.read_receipts !== false && others.length && others.every(Boolean) ? Math.min(...others.map(t => +new Date(t))) : null;
+    const others = Object.keys(reads).filter(u => u !== me.id);
+    const upTo = obj => others.length && others.every(u => obj[u]) ? Math.min(...others.map(u => +new Date(obj[u]))) : null;
+    const upRead = profile?.read_receipts !== false ? upTo(reads) : null, upDel = upTo(delivs);
     ticks.forEach(({ el, t }) => {
-      const read = upTo !== null && +new Date(t) <= upTo;
-      el.textContent = read ? "✓✓" : "✓";
+      const read = upRead !== null && +new Date(t) <= upRead;
+      const got = read || (upDel !== null && +new Date(t) <= upDel);
+      el.textContent = got ? "✓✓" : "✓";
       el.style.color = read ? "#4CC9A0" : "inherit";
     });
   };
@@ -623,7 +625,7 @@ async function chatView(c, title, url) {
   chan = sb.channel("c-" + c.id)
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: "conversation_id=eq." + c.id }, p => add(p.new))
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages", filter: "conversation_id=eq." + c.id }, p => upd(p.new))
-    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "conversation_members", filter: "conversation_id=eq." + c.id }, p => { reads[p.new.user_id] = p.new.last_read_at; refreshTicks(); })
+    .on("postgres_changes", { event: "UPDATE", schema: "public", table: "conversation_members", filter: "conversation_id=eq." + c.id }, p => { reads[p.new.user_id] = p.new.last_read_at; delivs[p.new.user_id] = p.new.last_delivered_at; refreshTicks(); })
     .on("broadcast", { event: "typing" }, p => onTyping(p.payload))
     .subscribe(st => { chanOK = st === "SUBSCRIBED"; });
   poll = setInterval(async () => {
@@ -631,8 +633,8 @@ async function chatView(c, title, url) {
     if (lastAt) q = q.gt("created_at", lastAt);
     const { data } = await q;
     (data || []).forEach(add);
-    const { data: rd } = await sb.from("conversation_members").select("user_id,last_read_at").eq("conversation_id", c.id);
-    (rd || []).forEach(r => { reads[r.user_id] = r.last_read_at; });
+    const { data: rd } = await sb.from("conversation_members").select("*").eq("conversation_id", c.id);
+    (rd || []).forEach(r => { reads[r.user_id] = r.last_read_at; delivs[r.user_id] = r.last_delivered_at; });
     refreshTicks(); markRead();
   }, 8000);
 
@@ -1578,14 +1580,16 @@ function profView() {
       } }, "Enregistrer"),
       msg,
       h("label", { style: "flex-direction:row;align-items:center;gap:10px;font-weight:400;font-size:16px;cursor:pointer" }, rr, "Confirmation de lecture (✓✓)"),
-      h("label", { style: "flex-direction:row;align-items:center;gap:10px;font-weight:400;font-size:16px;cursor:pointer" }, pr, "Afficher ma présence en ligne et ma dernière connexion"),
       h("div", { class: "mut", style: "font-size:13px;margin-top:-6px" }, "Si tu la désactives, tu ne verras plus non plus quand les autres ont lu tes messages."),
+      h("label", { style: "flex-direction:row;align-items:center;gap:10px;font-weight:400;font-size:16px;cursor:pointer" }, pr, "Afficher ma présence en ligne et ma dernière connexion"),
+      h("div", { class: "mut", style: "font-size:13px;margin-top:-6px" }, "Si tu la désactives, tu ne verras plus non plus quand les autres sont en ligne ou en train d’écrire."),
       h("button", { class: "btn alt", onclick: showMyQr }, "Mon code QR"),
       h("div", { style: "display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line);padding-top:12px" },
         h("div", { class: "mut" }, "Aide et informations"),
         ...[["help", "Aide"], ["privacy", "Politique de confidentialité"], ["terms", "Conditions d’utilisation"]].map(([k, t]) =>
           h("button", { class: "btn alt", style: "text-align:left;padding:0", onclick: () => legalView(k, profView) }, t)),
-        h("div", { class: "mut", style: "font-size:12px;margin-top:4px" }, "Version " + (APP_VERSION || "") + " · APK : " + (window.Capacitor ? "oui" : "non") + " · plugin retour : " + (typeof CapApp !== "undefined" && CapApp ? "oui" : "non") + " · pas : " + backDepth)),
+        h("div", { class: "mut", style: "font-size:12px;margin-top:4px" }, "Version " + (APP_VERSION || "") + " · APK : " + (window.Capacitor ? "oui" : "non") + " · plugin retour : " + (typeof CapApp !== "undefined" && CapApp ? "oui" : "non") + " · pas : " + backDepth),
+        h("button", { class: "btn alt", style: "text-align:left;padding:0;font-size:14px", onclick: () => { toast("Actualisation…"); applyUpdate(); } }, "Actualiser l’application")),
       h("button", { class: "btn alt", onclick: async () => { const t = LS.get("fcm"); if (t) { try { await sb.rpc("unregister_device", { p_token: t }); } catch (e) {} } LS.clear(); stopPresence(); sb.auth.signOut(); } }, "Se déconnecter")),
     tabs("p"));
 }
@@ -2712,8 +2716,9 @@ function startPresence() {
       refreshDots(); presListeners.forEach(f => f());
     })
     .subscribe(st => { if (st === "SUBSCRIBED" && presenceOn() && !document.hidden) presCh.track({ uid: me.id }); });
-  touchSeen();
+  touchSeen(); markDelivered();
   if (!window.__ls) window.__ls = setInterval(() => { if (!document.hidden) touchSeen(); }, 60000);
+  if (!window.__dv) window.__dv = setInterval(markDelivered, 20000);
 }
 function initPresence() {
   if (!me) return;
@@ -2726,11 +2731,17 @@ function applyPresencePref() {
   if (presenceOn()) { presCh.track({ uid: me.id }); touchSeen(); } else presCh.untrack();
   refreshDots();
 }
+let delivAt = 0;
+function markDelivered() {
+  if (!me || !navigator.onLine || document.hidden || Date.now() - delivAt < 15000) return;
+  delivAt = Date.now();
+  sb.from("conversation_members").update({ last_delivered_at: new Date().toISOString() }).eq("user_id", me.id).then(() => {}, () => {});
+}
 function stopPresence() { if (presCh) { sb.removeChannel(presCh); presCh = null; } online.clear(); }
 document.addEventListener("visibilitychange", () => {
   if (!me || !presCh) return;
   touchSeen();
-  if (document.hidden) presCh.untrack(); else if (presenceOn()) presCh.track({ uid: me.id });
+  if (document.hidden) presCh.untrack(); else { markDelivered(); if (presenceOn()) presCh.track({ uid: me.id }); }
 });
 window.addEventListener("pagehide", () => touchSeen());
 
