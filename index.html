@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-10-retour-v2">
+<meta name="app-version" content="2026-12-10-retour-v3">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -1528,7 +1528,7 @@ function profView() {
         h("div", { class: "mut" }, "Aide et informations"),
         ...[["help", "Aide"], ["privacy", "Politique de confidentialité"], ["terms", "Conditions d’utilisation"]].map(([k, t]) =>
           h("button", { class: "btn alt", style: "text-align:left;padding:0", onclick: () => legalView(k, profView) }, t)),
-        h("div", { class: "mut", style: "font-size:12px;margin-top:4px" }, "Version " + (APP_VERSION || ""))),
+        h("div", { class: "mut", style: "font-size:12px;margin-top:4px" }, "Version " + (APP_VERSION || "") + " · APK : " + (window.Capacitor ? "oui" : "non") + " · plugin retour : " + (typeof CapApp !== "undefined" && CapApp ? "oui" : "non") + " · pas : " + backDepth)),
       h("button", { class: "btn alt", onclick: async () => { const t = LS.get("fcm"); if (t) { try { await sb.rpc("unregister_device", { p_token: t }); } catch (e) {} } LS.clear(); sb.auth.signOut(); } }, "Se déconnecter")),
     tabs("p"));
 }
