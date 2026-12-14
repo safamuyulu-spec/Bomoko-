@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-10-retour-v4">
+<meta name="app-version" content="2026-12-14-retour-v5">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -2609,7 +2609,10 @@ window.addEventListener("popstate", e => {
       const x = [...top.querySelectorAll("button")].find(b => /^(Fermer|✕)$/.test((b.getAttribute("aria-label") || b.textContent || "").trim()));
       if (x) x.click(); else top.remove();
     }
-  } else if (!atHome) listView();                    // autre écran : retour aux discussions
+  } else if (!atHome) {                              // écran précédent : on utilise la flèche ← de l'écran
+    const bb = $.querySelector('button[aria-label^="Retour"]');
+    if (bb) bb.click(); else listView();             // onglets sans flèche : retour aux discussions
+  }
   syncBack();
 });
 const CapApp = window.Capacitor && ((window.Capacitor.Plugins && window.Capacitor.Plugins.App) ||
