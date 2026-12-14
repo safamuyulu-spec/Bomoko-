@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-14-retour-v5">
+<meta name="app-version" content="2026-12-14-presence-v6">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -36,6 +36,7 @@ label{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600}
 .pad{padding:20px;display:flex;flex-direction:column;gap:14px}
 .auth{justify-content:center}
 .row{display:flex;align-items:center;gap:12px;padding:12px 16px;width:100%;border:0;background:none;text-align:left;color:inherit}
+.avw{position:relative;flex:none;display:flex}.dot-on{position:absolute;right:0;bottom:0;width:13px;height:13px;border-radius:50%;background:#2FD36B;border:2px solid var(--bg);display:none}
 .av{width:46px;height:46px;border-radius:50%;background:var(--s);display:flex;align-items:center;justify-content:center;font-weight:600;flex:none;color:#1F1A14;overflow:hidden}
 .av img{width:100%;height:100%;object-fit:cover}
 .grow{flex:1;min-width:0}
@@ -133,7 +134,7 @@ function h(t, a, ...k) {
 let atHome = false;
 const show = (...n) => { atHome = false; $.replaceChildren(...n); syncBack(); };
 let chatPend = null;
-const stop = () => { if (chan) { sb.removeChannel(chan); chan = null; } clearInterval(poll); chatPend = null; };
+const stop = () => { if (chan) { sb.removeChannel(chan); chan = null; } clearInterval(poll); chatPend = null; if (chatPres) { presListeners.delete(chatPres); chatPres = null; } };
 const ini = s => (s || "?").trim().charAt(0).toUpperCase();
 const av = (n, u, z) => h("div", { class: "av", style: z ? "width:" + z + "px;height:" + z + "px" + (z > 60 ? ";font-size:36px" : "") : null }, u ? h("img", { src: u, alt: "" }) : ini(n));
 const fmt = d => {
@@ -335,6 +336,7 @@ async function start() {
   applyTheme();
   if (data) { LS.set("user", { id: me.id }); LS.set("profile", profile); }
   flushOutbox();
+  initPresence();
   refreshOrderBadge(); if (!window.__ob) window.__ob = setInterval(refreshOrderBadge, 30000);
   listenCalls();
   initPush();
@@ -424,12 +426,12 @@ async function listView() {
       h("div", { class: "ell", style: "font-weight:600" }, "Bomoko AI"),
       h("div", { class: "mut ell" }, "Ton assistant personnel · En préparation")),
     h("div", { class: "mut", style: "font-size:12px" }, "IA"));
-  const drawList = items => body.replaceChildren(assistantRow, ...items.map(i => h("button", { class: "row", onclick: () => chatView(i.c, i.title, i.url) },
-    av(i.title, i.url),
+  const drawList = items => (body.replaceChildren(assistantRow, ...items.map(i => h("button", { class: "row", onclick: () => chatView(i.c, i.title, i.url) },
+    avOn(i.title, i.url, 0, i.c && !i.c.is_group ? i.p : null),
     h("div", { class: "grow" },
       h("div", { class: "ell", style: "font-weight:600" }, i.title, i.v ? badge() : null),
       h("div", { class: "mut ell" }, i.l ? i.l.body : "Aucun message")),
-    h("div", { class: "mut", style: "font-size:12px" }, i.l ? fmt(i.l.created_at) : ""))));
+    h("div", { class: "mut", style: "font-size:12px" }, i.l ? fmt(i.l.created_at) : "")))), refreshDots());
   const cachedList = LS.get("list:" + me.id);
   if (cachedList && cachedList.length) drawList(cachedList);
   const { data: mine, error } = await withTimeout(sb.from("conversation_members")
@@ -446,7 +448,7 @@ async function listView() {
   const items = mine.map(m => {
     const c = m.conversations;
     const other = (mem.data || []).find(x => x.conversation_id === c.id && x.user_id !== me.id);
-    return { c, l: lastBy[c.id], url: c.is_group ? null : other?.profiles?.avatar_url, v: !c.is_group && !!(other?.profiles?.verified), title: c.is_group ? (c.name || "Groupe") : (other?.profiles?.display_name || "Discussion") };
+    return { c, p: other?.user_id, l: lastBy[c.id], url: c.is_group ? null : other?.profiles?.avatar_url, v: !c.is_group && !!(other?.profiles?.verified), title: c.is_group ? (c.name || "Groupe") : (other?.profiles?.display_name || "Discussion") };
   });
   items.sort((a, b) => new Date(b.l?.created_at || b.c.created_at) - new Date(a.l?.created_at || a.c.created_at));
   LS.set("list:" + me.id, items);
@@ -463,7 +465,7 @@ async function chatView(c, title, url) {
   const sub = h("div", { class: "mut ell" });
   const tn = h("div", { class: "ell", style: "font-weight:600" }, title);
   const callBtn = k => c.is_group ? null : h("button", { class: "btn alt", "aria-label": k === "audio" ? "Appel audio" : "Appel vidéo", style: "padding:0 10px;font-size:20px", onclick: () => startCall(c, title, url, k) }, k === "audio" ? "📞" : "📹");
-  const hdr = h("div", { style: "display:flex;align-items:center;gap:8px;min-width:0;flex:1" }, av(title, url, 40), h("div", { style: "min-width:0;flex:1" }, tn, sub));
+  const hdr = h("div", { style: "display:flex;align-items:center;gap:8px;min-width:0;flex:1" }, avOn(title, url, 40, null), h("div", { style: "min-width:0;flex:1" }, tn, sub));
   show(h("div", { class: "top" },
       h("button", { class: "btn alt", "aria-label": "Retour", style: "padding:0 8px", onclick: listView }, "←"),
       hdr,
@@ -479,6 +481,52 @@ async function chatView(c, title, url) {
   { const other = (mem || []).find(m => m.user_id !== me.id);
     if (!c.is_group && other) { hdr.style.cursor = "pointer"; hdr.setAttribute("role", "button"); hdr.onclick = () => userProfileView(other.user_id, () => chatView(c, title, url)); } }
   if (!c.is_group && (mem || []).find(m => m.user_id !== me.id)?.profiles?.verified) tn.append(badge());
+
+  // Présence : en ligne, dernière connexion, « écrit… »
+  const peer = c.is_group ? null : (mem || []).find(m => m.user_id !== me.id);
+  const baseSub = sub.textContent;
+  const typers = new Map();
+  let peerSeen = null, peerHides = false, chanOK = false, lastTyp = 0;
+  const renderSub = () => {
+    if (typers.size && presenceOn()) {
+      sub.textContent = c.is_group ? [...typers.keys()].map(u => names[u] || "Quelqu’un").join(", ") + (typers.size > 1 ? " écrivent…" : " écrit…") : "est en train d’écrire…";
+      sub.style.color = "#4CC9A0"; return;
+    }
+    sub.style.color = "";
+    if (peer && presenceOn() && !peerHides) {
+      if (online.has(peer.user_id)) { sub.textContent = "En ligne"; sub.style.color = "#4CC9A0"; return; }
+      if (peerSeen) { sub.textContent = "Vu " + lastSeenText(peerSeen); return; }
+    }
+    sub.textContent = baseSub;
+  };
+  const onTyping = pl => {
+    const u = pl && pl.uid;
+    if (!u || u === me.id || !presenceOn()) return;
+    clearTimeout(typers.get(u));
+    typers.set(u, setTimeout(() => { typers.delete(u); renderSub(); }, 3500));
+    renderSub();
+  };
+  const loadPeerSeen = async () => {
+    if (!peer || !presenceOn()) return;
+    try {
+      const r = await sb.from("profiles").select("last_seen,show_presence").eq("id", peer.user_id).maybeSingle();
+      if (r.error || !r.data) return;
+      peerHides = r.data.show_presence === false; peerSeen = r.data.last_seen; renderSub();
+    } catch (e) {}
+  };
+  if (peer) {
+    const d = hdr.querySelector(".dot-on"); if (d) d.dataset.dot = peer.user_id;
+    let wasOn = online.has(peer.user_id);
+    chatPres = () => { const on = online.has(peer.user_id); renderSub(); if (wasOn && !on) setTimeout(loadPeerSeen, 1500); wasOn = on; };
+    presListeners.add(chatPres);
+    loadPeerSeen();
+  }
+  refreshDots(); renderSub();
+  inp.addEventListener("input", () => {
+    if (!presenceOn() || !chanOK || !chan || !inp.value || Date.now() - lastTyp < 2500) return;
+    lastTyp = Date.now();
+    chan.send({ type: "broadcast", event: "typing", payload: { uid: me.id } });
+  });
 
   const seen = new Set();
   let lastAt = null;
@@ -576,7 +624,8 @@ async function chatView(c, title, url) {
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: "conversation_id=eq." + c.id }, p => add(p.new))
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages", filter: "conversation_id=eq." + c.id }, p => upd(p.new))
     .on("postgres_changes", { event: "UPDATE", schema: "public", table: "conversation_members", filter: "conversation_id=eq." + c.id }, p => { reads[p.new.user_id] = p.new.last_read_at; refreshTicks(); })
-    .subscribe();
+    .on("broadcast", { event: "typing" }, p => onTyping(p.payload))
+    .subscribe(st => { chanOK = st === "SUBSCRIBED"; });
   poll = setInterval(async () => {
     let q = sb.from("messages").select("*").eq("conversation_id", c.id).order("created_at");
     if (lastAt) q = q.gt("created_at", lastAt);
@@ -1482,6 +1531,13 @@ function profView() {
     if (error) { rr.checked = !rr.checked; toast("Réglage non enregistré."); }
     else { profile.read_receipts = rr.checked; toast(rr.checked ? "Confirmation de lecture activée." : "Confirmation de lecture désactivée."); }
   };
+  const pr = h("input", { type: "checkbox", style: "width:22px;height:22px;accent-color:var(--g)" });
+  pr.checked = profile?.show_presence !== false;
+  pr.onchange = async () => {
+    const { error } = await sb.from("profiles").update({ show_presence: pr.checked }).eq("id", me.id);
+    if (error) { pr.checked = !pr.checked; toast("Réglage non enregistré."); }
+    else { profile.show_presence = pr.checked; applyPresencePref(); toast(pr.checked ? "Présence en ligne activée." : "Présence en ligne masquée."); }
+  };
   const msg = h("div", { class: "mut", role: "status" });
   const pick = h("input", { type: "file", accept: "image/*", style: "display:none" });
   pick.onchange = async () => {
@@ -1522,6 +1578,7 @@ function profView() {
       } }, "Enregistrer"),
       msg,
       h("label", { style: "flex-direction:row;align-items:center;gap:10px;font-weight:400;font-size:16px;cursor:pointer" }, rr, "Confirmation de lecture (✓✓)"),
+      h("label", { style: "flex-direction:row;align-items:center;gap:10px;font-weight:400;font-size:16px;cursor:pointer" }, pr, "Afficher ma présence en ligne et ma dernière connexion"),
       h("div", { class: "mut", style: "font-size:13px;margin-top:-6px" }, "Si tu la désactives, tu ne verras plus non plus quand les autres ont lu tes messages."),
       h("button", { class: "btn alt", onclick: showMyQr }, "Mon code QR"),
       h("div", { style: "display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line);padding-top:12px" },
@@ -1529,7 +1586,7 @@ function profView() {
         ...[["help", "Aide"], ["privacy", "Politique de confidentialité"], ["terms", "Conditions d’utilisation"]].map(([k, t]) =>
           h("button", { class: "btn alt", style: "text-align:left;padding:0", onclick: () => legalView(k, profView) }, t)),
         h("div", { class: "mut", style: "font-size:12px;margin-top:4px" }, "Version " + (APP_VERSION || "") + " · APK : " + (window.Capacitor ? "oui" : "non") + " · plugin retour : " + (typeof CapApp !== "undefined" && CapApp ? "oui" : "non") + " · pas : " + backDepth)),
-      h("button", { class: "btn alt", onclick: async () => { const t = LS.get("fcm"); if (t) { try { await sb.rpc("unregister_device", { p_token: t }); } catch (e) {} } LS.clear(); sb.auth.signOut(); } }, "Se déconnecter")),
+      h("button", { class: "btn alt", onclick: async () => { const t = LS.get("fcm"); if (t) { try { await sb.rpc("unregister_device", { p_token: t }); } catch (e) {} } LS.clear(); stopPresence(); sb.auth.signOut(); } }, "Se déconnecter")),
     tabs("p"));
 }
 
@@ -2623,6 +2680,59 @@ if (CapApp) CapApp.addListener("backButton", () => {
   exitArmed = true; toast("Appuie encore une fois pour quitter.");
   setTimeout(() => { exitArmed = false; }, 2000);
 });
+
+// ---------- Présence : en ligne, dernière connexion, « écrit… » ----------
+const online = new Set(), presListeners = new Set();
+let presCh = null, chatPres = null;
+const presenceOn = () => !!me && profile?.show_presence !== false;
+function avOn(n, u, z, uid) {
+  const d = h("span", { class: "dot-on", role: "img", "aria-label": "En ligne" });
+  if (uid) d.dataset.dot = uid;
+  return h("div", { class: "avw" }, av(n, u, z), d);
+}
+function refreshDots() {
+  const on = presenceOn();
+  $.querySelectorAll("[data-dot]").forEach(d => { d.style.display = on && online.has(d.dataset.dot) ? "block" : "none"; });
+}
+function lastSeenText(t) {
+  const d = new Date(t), n = new Date(), hm = d.toLocaleTimeString("fr", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === n.toDateString()) return "aujourd’hui à " + hm;
+  if (d.toDateString() === new Date(n - 864e5).toDateString()) return "hier à " + hm;
+  return "le " + d.toLocaleDateString("fr", { day: "numeric", month: "short" }) + " à " + hm;
+}
+function touchSeen() {
+  if (!presenceOn() || !navigator.onLine) return;
+  sb.from("profiles").update({ last_seen: new Date().toISOString() }).eq("id", me.id).then(() => {}, () => {});
+}
+function startPresence() {
+  if (presCh || !me) return;
+  presCh = sb.channel("bomoko-presence", { config: { presence: { key: me.id } } })
+    .on("presence", { event: "sync" }, () => {
+      online.clear(); Object.keys(presCh.presenceState()).forEach(k => online.add(k));
+      refreshDots(); presListeners.forEach(f => f());
+    })
+    .subscribe(st => { if (st === "SUBSCRIBED" && presenceOn() && !document.hidden) presCh.track({ uid: me.id }); });
+  touchSeen();
+  if (!window.__ls) window.__ls = setInterval(() => { if (!document.hidden) touchSeen(); }, 60000);
+}
+function initPresence() {
+  if (!me) return;
+  sb.from("profiles").select("show_presence").eq("id", me.id).single().then(
+    r => { if (!r.error && r.data) profile.show_presence = r.data.show_presence; startPresence(); },
+    () => startPresence());
+}
+function applyPresencePref() {
+  if (!presCh) { startPresence(); return; }
+  if (presenceOn()) { presCh.track({ uid: me.id }); touchSeen(); } else presCh.untrack();
+  refreshDots();
+}
+function stopPresence() { if (presCh) { sb.removeChannel(presCh); presCh = null; } online.clear(); }
+document.addEventListener("visibilitychange", () => {
+  if (!me || !presCh) return;
+  touchSeen();
+  if (document.hidden) presCh.untrack(); else if (presenceOn()) presCh.track({ uid: me.id });
+});
+window.addEventListener("pagehide", () => touchSeen());
 
 // ---------- Démarrage ----------
 sb.auth.onAuthStateChange((ev, s) => {
