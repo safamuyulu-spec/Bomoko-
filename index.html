@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-14-recu-v8">
+<meta name="app-version" content="2026-12-15-ephemere-v9">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -430,7 +430,7 @@ async function listView() {
     avOn(i.title, i.url, 0, i.c && !i.c.is_group ? i.p : null),
     h("div", { class: "grow" },
       h("div", { class: "ell", style: "font-weight:600" }, i.title, i.v ? badge() : null),
-      h("div", { class: "mut ell" }, i.l ? i.l.body : "Aucun message")),
+      h("div", { class: "mut ell" }, i.l ? msgPreview(i.l) : "Aucun message")),
     h("div", { class: "mut", style: "font-size:12px" }, i.l ? fmt(i.l.created_at) : "")))), refreshDots());
   const cachedList = LS.get("list:" + me.id);
   if (cachedList && cachedList.length) drawList(cachedList);
@@ -441,10 +441,14 @@ async function listView() {
   const ids = mine.map(m => m.conversation_id);
   const [mem, last] = await Promise.all([
     sb.from("conversation_members").select("conversation_id,user_id,profiles(display_name,avatar_url,verified)").in("conversation_id", ids),
-    sb.from("messages").select("conversation_id,body,created_at").in("conversation_id", ids).order("created_at", { ascending: false }).limit(300)
+    sb.from("messages").select("*").in("conversation_id", ids).order("created_at", { ascending: false }).limit(300)
   ]);
   const lastBy = {};
-  for (const m of last.data || []) if (!lastBy[m.conversation_id]) lastBy[m.conversation_id] = m;
+  const hid0 = new Set(LS.get("hid") || []);
+  for (const m of last.data || []) {
+    if ((m.expires_at && Date.parse(m.expires_at) <= Date.now()) || hid0.has(m.id)) continue;
+    if (!lastBy[m.conversation_id]) lastBy[m.conversation_id] = m;
+  }
   const items = mine.map(m => {
     const c = m.conversations;
     const other = (mem.data || []).find(x => x.conversation_id === c.id && x.user_id !== me.id);
@@ -465,16 +469,19 @@ async function chatView(c, title, url) {
   const sub = h("div", { class: "mut ell" });
   const tn = h("div", { class: "ell", style: "font-weight:600" }, title);
   const callBtn = k => c.is_group ? null : h("button", { class: "btn alt", "aria-label": k === "audio" ? "Appel audio" : "Appel vidéo", style: "padding:0 10px;font-size:20px", onclick: () => startCall(c, title, url, k) }, k === "audio" ? "📞" : "📹");
+  const disBtn = h("button", { class: "btn alt", "aria-label": "Messages éphémères", style: "padding:0 8px;font-size:20px", onclick: () => disSheet() }, "⏳");
   const hdr = h("div", { style: "display:flex;align-items:center;gap:8px;min-width:0;flex:1" }, avOn(title, url, 40, null), h("div", { style: "min-width:0;flex:1" }, tn, sub));
   show(h("div", { class: "top" },
       h("button", { class: "btn alt", "aria-label": "Retour", style: "padding:0 8px", onclick: listView }, "←"),
       hdr,
-      callBtn("audio"), callBtn("video")),
+      disBtn, callBtn("audio"), callBtn("video")),
     box, h("div", { class: "bar" },
       h("button", { class: "btn alt", "aria-label": "Joindre un fichier ou un contact", style: "padding:0 8px;font-size:22px", onclick: () => attachMenu(c, add) }, "📎"), inp,
       h("button", { class: "btn alt", "aria-label": "Enregistrer un message vocal", style: "padding:0 8px;font-size:22px", onclick: () => recordVoice(c, add) }, "🎤"), send));
 
   const names = {}, reads = {}, delivs = {};
+  const bubbles = new Map(), latest = new Map(), hidden = new Set(LS.get("hid") || []);
+  let dis = 0;
   const { data: mem } = await withTimeout(sb.from("conversation_members").select("*,profiles(display_name,status,verified)").eq("conversation_id", c.id), 6000);
   for (const m of mem || []) { names[m.user_id] = m.profiles?.display_name || ""; reads[m.user_id] = m.last_read_at; delivs[m.user_id] = m.last_delivered_at; }
   if (!c.is_group) sub.textContent = (mem || []).find(m => m.user_id !== me.id)?.profiles?.status || "";
@@ -562,15 +569,84 @@ async function chatView(c, title, url) {
     pend.set(it.id, b); list.append(b); box.scrollTop = box.scrollHeight;
   };
   const donePending = (id, row) => { const b = pend.get(id); if (b) { b.remove(); pend.delete(id); } if (row) add(row); };
+  const fmtDur = x => x >= 86400 ? Math.round(x / 86400) + " j" : x >= 3600 ? Math.round(x / 3600) + " h" : Math.round(x / 60) + " min";
+  function paintDis() { disBtn.textContent = dis ? "⏳ " + fmtDur(dis) : "⏳"; disBtn.style.color = dis ? "#4CC9A0" : ""; disBtn.style.fontSize = dis ? "15px" : "20px"; }
+  function disSheet() {
+    const o = (lbl, x) => h("button", { class: "btn alt", style: "text-align:left;font-size:17px" + (dis === x ? ";outline:2px solid var(--g)" : ""), onclick: async () => {
+      sh.remove();
+      const { error } = await sb.rpc("set_disappear", { p_conversation: c.id, p_seconds: x || null });
+      if (error) return toast("Réglage impossible pour le moment.");
+      dis = x; paintDis();
+    } }, lbl);
+    const sh = sheetEl(h("div", { style: "font-weight:600" }, "Messages éphémères"),
+      h("div", { class: "mut", style: "font-size:13px" }, "Les nouveaux messages disparaissent après le délai choisi, pour les deux côtés."),
+      o("Désactivés", 0), o("5 minutes", 300), o("1 heure", 3600), o("24 heures", 86400), o("7 jours", 604800), o("90 jours", 7776000));
+  }
+  const loadDis = async () => {
+    try {
+      const r = await sb.from("conversations").select("disappear_after").eq("id", c.id).maybeSingle();
+      if (!r.error && r.data) { dis = r.data.disappear_after || 0; paintDis(); }
+    } catch (e) {}
+  };
+  const paintDeleted = (b, id) => {
+    b.replaceChildren(h("span", { style: "font-style:italic;opacity:.75" }, "🚫 Ce message a été supprimé"));
+    b.onclick = null; b.style.cursor = ""; b._paint = null; els.delete(id); ticks.delete(id);
+  };
+  const removeBubble = id => {
+    const b = bubbles.get(id); if (b) b.remove();
+    bubbles.delete(id); els.delete(id); ticks.delete(id);
+    const hi = hist.findIndex(x => x.id === id);
+    if (hi >= 0) { hist.splice(hi, 1); LS.set(ckey, hist); }
+  };
+  const expireMsg = id => {
+    const m = latest.get(id); removeBubble(id);
+    if (m && m.sender_id === me.id && m.media_path) sb.storage.from("chat-files").remove([m.media_path]).then(() => {}, () => {});
+  };
+  const sweepExpired = () => latest.forEach((m, id) => { if (m.expires_at && Date.parse(m.expires_at) <= Date.now() && bubbles.has(id)) expireMsg(id); });
+  const delMe = m => {
+    const hd = LS.get("hid") || []; hd.push(m.id); LS.set("hid", hd.slice(-1000));
+    hidden.add(m.id); removeBubble(m.id);
+    sb.rpc("delete_message", { p_id: m.id, p_for_all: false }).then(() => {}, () => {});
+  };
+  const delAll = async m => {
+    if (!confirm("Supprimer ce message pour tout le monde ?")) return;
+    const { error } = await sb.rpc("delete_message", { p_id: m.id, p_for_all: true });
+    if (error) return toast(/d[ée]lai/i.test(error.message || "") ? "Tu ne peux plus supprimer ce message pour tous (48 h maximum)." : "Suppression impossible pour le moment.");
+    if (m.media_path) sb.storage.from("chat-files").remove([m.media_path]).then(() => {}, () => {});
+    upd({ ...m, deleted_at: new Date().toISOString(), body: "", media_path: null });
+  };
+  const msgMenu = id => {
+    const m = latest.get(id);
+    if (!m || m.deleted_at) return;
+    const mine = m.sender_id === me.id;
+    const opt = (t, fn) => h("button", { class: "btn alt", style: "text-align:left;font-size:17px", onclick: () => { sh.remove(); fn(); } }, t);
+    const items = [];
+    if (mine && !m.media_path && !m.shared_user_id && !/^(📞|📹)/.test(m.body)) items.push(opt("✏️ Modifier", () => editMsg(m)));
+    items.push(opt("🗑️ Supprimer pour moi", () => delMe(m)));
+    if (mine) items.push(opt("🗑️ Supprimer pour tous", () => delAll(m)));
+    items.push(opt("Annuler", () => {}));
+    const sh = sheetEl(...items);
+  };
+  const press = (el, id) => {
+    let t, fired = false;
+    el.addEventListener("touchstart", () => { fired = false; t = setTimeout(() => { fired = true; msgMenu(id); }, 550); }, { passive: true });
+    ["touchend", "touchmove", "touchcancel"].forEach(ev => el.addEventListener(ev, () => clearTimeout(t), { passive: true }));
+    el.addEventListener("click", e => { if (fired) { fired = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+    el.addEventListener("contextmenu", e => { e.preventDefault(); msgMenu(id); });
+  };
   const upd = m => {
+    latest.set(m.id, m);
     const hi = hist.findIndex(x => x.id === m.id);
     if (hi >= 0) { hist[hi] = m; LS.set(ckey, hist); }
-    const b = els.get(m.id);
+    const b = bubbles.get(m.id);
     if (!b) return;
+    if (m.deleted_at) return paintDeleted(b, m.id);
+    if (b._paint) return b._paint(m);
+    if (!els.has(m.id)) return;
     b.replaceChildren(m.body);
     if (m.edited_at) b.append(h("span", { style: "font-size:11px;margin-left:6px;opacity:.7" }, "modifié"));
     { const tk = ticks.get(m.id); if (tk) b.append(tk.el); }
-    if (m.sender_id === me.id) b.onclick = () => editMsg(m);
+    if (m.sender_id === me.id) b.onclick = () => msgMenu(m.id);
   };
   const editMsg = m => {
     if (Date.now() - new Date(m.created_at) > 15 * 60 * 1000) return toast("Tu ne peux plus modifier ce message (15 minutes maximum).");
@@ -594,18 +670,24 @@ async function chatView(c, title, url) {
     if (pb) { pb.remove(); pend.delete(m.id); }
     if (seen.has(m.id)) return;
     seen.add(m.id); lastAt = m.created_at;
+    latest.set(m.id, m);
+    if (m.expires_at && Date.parse(m.expires_at) <= Date.now()) return;
+    if (hidden.has(m.id)) return;
     hist.push(m); if (hist.length > 60) hist.shift(); if (loaded) LS.set(ckey, hist);
     const mine = m.sender_id === me.id;
     if (c.is_group && !mine) list.append(h("div", { class: "who", role: "button", style: "cursor:pointer", onclick: () => userProfileView(m.sender_id, () => chatView(c, title, url)) }, names[m.sender_id] || "Membre"));
+    if (m.deleted_at) { const db = h("div", { class: "b" + (mine ? " me" : "") }); paintDeleted(db, m.id); list.append(db); bubbles.set(m.id, db); box.scrollTop = box.scrollHeight; return; }
     if (m.media_path || m.shared_user_id) { list.append(rich(m, mine)); } else if (/^(📞|📹) Appel/.test(m.body)) {
       list.append(h("div", { class: "b" + (mine ? " me" : ""), style: "display:flex;flex-direction:column;gap:4px" }, m.body,
         h("button", { class: "btn alt", style: "height:34px;padding:0;text-align:left;color:inherit;text-decoration:underline", onclick: () => startCall(c, title, url, m.body.startsWith("📹") ? "video" : "audio") }, "Rappeler")));
     } else {
       const b = h("div", { class: "b" + (mine ? " me" : "") }, m.body);
       if (m.edited_at) b.append(h("span", { style: "font-size:11px;margin-left:6px;opacity:.7" }, "modifié"));
-      if (mine) { b.style.cursor = "pointer"; b.onclick = () => editMsg(m); }
+      if (mine) { b.style.cursor = "pointer"; b.onclick = () => msgMenu(m.id); }
       els.set(m.id, b); list.append(b);
     }
+    { const lb = list.lastElementChild; if (lb) { bubbles.set(m.id, lb); press(lb, m.id); } }
+    if (loaded && /^⏳ Messages éphémères/.test(m.body)) loadDis();
     if (mine) {
       const bb = list.lastElementChild;
       if (bb) { const tk = h("span", { style: "font-size:11px;margin-left:6px;opacity:.85;white-space:nowrap;align-self:flex-end" }, "✓"); bb.append(tk); ticks.set(m.id, { el: tk, t: m.created_at }); }
@@ -617,6 +699,8 @@ async function chatView(c, title, url) {
     .order("created_at", { ascending: false }).limit(60), 10000);
   if (!oldErr && old) { list.replaceChildren(); seen.clear(); els.clear(); hist.length = 0; pend.clear(); ticks.clear(); lastAt = null; old.slice().reverse().forEach(add); }
   loaded = true; LS.set(ckey, hist);
+  paintDis(); loadDis(); sweepExpired();
+  sb.from("message_hides").select("message_id").limit(2000).then(r => { if (!r.error && r.data) r.data.forEach(x => { hidden.add(x.message_id); removeBubble(x.message_id); }); }, () => {});
   refreshTicks(); markRead();
   chatPend = { cid: c.id, show: showPending, done: donePending };
   outbox().filter(x => x.conversation_id === c.id).forEach(showPending);
@@ -629,6 +713,7 @@ async function chatView(c, title, url) {
     .on("broadcast", { event: "typing" }, p => onTyping(p.payload))
     .subscribe(st => { chanOK = st === "SUBSCRIBED"; });
   poll = setInterval(async () => {
+    sweepExpired(); loadDis();
     let q = sb.from("messages").select("*").eq("conversation_id", c.id).order("created_at");
     if (lastAt) q = q.gt("created_at", lastAt);
     const { data } = await q;
@@ -1030,6 +1115,7 @@ function rich(m, mine) {
     sb.from("profiles").select("avatar_url").eq("id", m.shared_user_id).maybeSingle().then(r => { if (r.data && r.data.avatar_url) head.firstChild.replaceWith(av(nm, r.data.avatar_url, 40)); });
     return b;
   }
+  if (m.view_once) return onceBubble(m, mine, b);
   const t = m.media_type || "";
   const ph = h("div", { style: "opacity:.7" }, "Chargement…");
   b.append(ph);
@@ -1045,6 +1131,50 @@ function rich(m, mine) {
     b.prepend(el);
   });
   if (!/^(📷|🎥|🎵|📄) /.test(m.body)) b.append(h("div", {}, m.body));
+  return b;
+}
+
+const msgPreview = m => m.deleted_at ? "🚫 Message supprimé" : m.view_once ? "🔥 Vue unique" : m.body;
+function onceBubble(m, mine, b) {
+  const vid = (m.media_type || "").startsWith("video/"), kind = vid ? "Vidéo" : "Photo";
+  const title = h("div", { style: "font-weight:600" }), note = h("div", { style: "font-size:12px;opacity:.8" });
+  const btn = h("button", { class: "btn alt", style: "height:36px;padding:0 14px;align-self:flex-start" }, "Ouvrir");
+  b.append(title, note, btn);
+  const paint = mm => {
+    m = mm;
+    title.textContent = "🔥 " + kind + " à vue unique";
+    if (mine) { btn.style.display = "none"; note.textContent = m.viewed_at ? "Ouverte" : "Pas encore ouverte"; }
+    else if (m.viewed_at) { title.textContent = "🔥 " + kind + " ouverte"; note.textContent = "Ce contenu n’est plus disponible."; btn.style.display = "none"; }
+    else { note.textContent = "Tu ne pourras l’ouvrir qu’une seule fois."; btn.style.display = ""; }
+  };
+  b._paint = paint; paint(m);
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      const { data: su } = await sb.storage.from("chat-files").createSignedUrl(m.media_path, 300);
+      if (!su) throw new Error("file");
+      const blob = await (await fetch(su.signedUrl)).blob();
+      const { error } = await sb.rpc("open_view_once", { p_id: m.id });
+      if (error) {
+        if (/vu|deja/i.test(error.message || "")) { toast("Déjà ouverte."); paint({ ...m, viewed_at: new Date().toISOString() }); }
+        else toast("Impossible d’ouvrir pour le moment.");
+        return;
+      }
+      const u = URL.createObjectURL(blob);
+      const el = vid ? h("video", { src: u, controls: true, autoplay: true, playsinline: true, style: "max-width:100%;max-height:80%" })
+                     : h("img", { src: u, alt: kind, style: "max-width:100%;max-height:80%;object-fit:contain" });
+      const close = () => {
+        URL.revokeObjectURL(u); ov.remove();
+        sb.storage.from("chat-files").remove([m.media_path]).then(() => {}, () => {});
+        paint({ ...m, viewed_at: new Date().toISOString() });
+      };
+      const ov = h("div", { class: "ov", style: "z-index:8;background:#000;align-items:center;justify-content:center;gap:12px;padding:16px" },
+        h("button", { class: "btn alt", "aria-label": "Fermer", style: "position:absolute;top:calc(10px + env(safe-area-inset-top));right:10px;padding:0 14px", onclick: close }, "✕"), el,
+        h("div", { style: "color:#ccc;font-size:13px" }, "Vue unique : ce contenu disparaît à la fermeture."));
+      $.append(ov);
+    } catch (e) { toast("Impossible d’ouvrir pour le moment."); }
+    finally { btn.disabled = false; }
+  };
   return b;
 }
 
@@ -1104,9 +1234,10 @@ async function recordVoice(c, add) {
 // Menu « joindre » : photo/vidéo, audio, document, contact
 function attachMenu(c, add) {
   const fi = h("input", { type: "file", style: "display:none" });
-  const choose = accept => { fi.accept = accept; fi.click(); };
+  let once = false;
+  const choose = (accept, o) => { once = !!o; fi.accept = accept; fi.click(); };
   const opt = (t, fn) => h("button", { class: "btn alt", style: "text-align:left;font-size:17px", onclick: fn }, t);
-  const sh = sheetEl(fi, opt("🖼️ Photo ou vidéo", () => choose("image/*,video/*")), opt("🎵 Audio", () => choose("audio/*")),
+  const sh = sheetEl(fi, opt("🖼️ Photo ou vidéo", () => choose("image/*,video/*")), c.is_group ? null : opt("🔥 Photo ou vidéo à vue unique", () => choose("image/*,video/*", true)), opt("🎵 Audio", () => choose("audio/*")),
     opt("📄 Document", () => choose(".pdf,.doc,.docx,.xls,.xlsx,.txt")), opt("👤 Contact", () => { sh.remove(); shareContact(c, add); }));
   fi.onchange = async () => {
     const f = fi.files[0];
@@ -1120,8 +1251,9 @@ function attachMenu(c, add) {
       const path = c.id + "/" + crypto.randomUUID() + "-" + safe;
       const up = await sb.storage.from("chat-files").upload(path, blob, { contentType: type });
       if (up.error) throw up.error;
+      const asOnce = once && !c.is_group && (type.startsWith("image/") || type.startsWith("video/")); once = false;
       const label = type.startsWith("image/") ? "📷 Photo" : type.startsWith("video/") ? "🎥 Vidéo" : type.startsWith("audio/") ? "🎵 Audio" : "📄 " + f.name;
-      const { data, error } = await sb.from("messages").insert({ conversation_id: c.id, sender_id: me.id, body: label.slice(0, 200), media_path: path, media_type: type, media_name: f.name, media_size: f.size }).select().single();
+      const { data, error } = await sb.from("messages").insert({ conversation_id: c.id, sender_id: me.id, body: asOnce ? (type.startsWith("video/") ? "🔥 Vidéo à vue unique" : "🔥 Photo à vue unique") : label.slice(0, 200), media_path: path, media_type: type, media_name: f.name, media_size: f.size, ...(asOnce ? { view_once: true } : {}) }).select().single();
       if (error) throw error;
       add(data);
     } catch (e) { toast("Envoi impossible. Réessaie."); }
@@ -2013,6 +2145,9 @@ const PAGES = {
       "• Tu peux aussi montrer ton code QR (Profil, puis « Mon code QR ») ou scanner celui d’un ami (page Amis, bouton « Scanner »)."]],
     ["Discussions", [
       "• Appuie sur un de tes messages pour le modifier, pendant 15 minutes après l’envoi.",
+      "• Maintiens ton doigt sur un message pour le supprimer pour toi, ou pour tout le monde (48 heures maximum).",
+      "• Le bouton ⏳ en haut d’une discussion active les messages éphémères : ils disparaissent après le délai choisi.",
+      "• Le trombone 📎 permet d’envoyer une photo ou une vidéo à vue unique : elle ne peut être ouverte qu’une seule fois.",
       "• Le bouton 📎 permet d’envoyer une photo, une vidéo, un audio, un document (25 Mo maximum) ou le contact d’un ami. Le bouton 🎤 enregistre un message vocal (5 minutes maximum).",
       "• ✓ veut dire « envoyé » et ✓✓ « lu ». Tu peux désactiver cette confirmation dans le Profil ; tu ne verras alors plus non plus quand les autres ont lu tes messages."]],
     ["Appels", [
