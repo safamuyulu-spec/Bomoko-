@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-16-photos-v11">
+<meta name="app-version" content="2026-12-17-parametres-v12">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -1645,7 +1645,7 @@ function applyTheme(prevTheme, prevBg) {
   r.dataset.theme = prevTheme || (ok && profile && profile.theme) || "noir";
   r.dataset.bg = prevBg || (ok && profile && profile.chat_bg) || "aucun";
 }
-function customizeView() {
+function customizeView(backTo) {
   stop();
   const pro = isPro();
   const msg = h("div", { class: "mut", role: "status" }, pro ? "Choisis ton style." : "Aperçu libre : l’enregistrement est réservé à Bomoko Pro.");
@@ -1670,7 +1670,7 @@ function customizeView() {
       style: "height:40px;padding:0 14px;font-size:14px;border:1px solid var(--in)", onclick: () => { pick("chat_bg", k); render(); } }, name)));
   };
   render();
-  const back = () => { applyTheme(); profView(); };
+  const back = () => { applyTheme(); (typeof backTo === "function" ? backTo : profView)(); };
   show(h("div", { class: "top" },
       h("button", { class: "btn alt", "aria-label": "Retour", style: "padding:0 8px", onclick: back }, "←"),
       h("div", { style: "font-weight:600;font-size:18px" }, "Apparence" + (pro ? "" : " · Pro"))),
@@ -1691,20 +1691,6 @@ function profView() {
   stop();
   const nm = h("input", { class: "inp", value: profile?.display_name || "", maxlength: 40 });
   const st = h("input", { class: "inp", value: profile?.status || "", maxlength: 80, placeholder: "Ex. : Disponible" });
-  const rr = h("input", { type: "checkbox", style: "width:22px;height:22px;accent-color:var(--g)" });
-  rr.checked = profile?.read_receipts !== false;
-  rr.onchange = async () => {
-    const { error } = await sb.from("profiles").update({ read_receipts: rr.checked }).eq("id", me.id);
-    if (error) { rr.checked = !rr.checked; toast("Réglage non enregistré."); }
-    else { profile.read_receipts = rr.checked; toast(rr.checked ? "Confirmation de lecture activée." : "Confirmation de lecture désactivée."); }
-  };
-  const pr = h("input", { type: "checkbox", style: "width:22px;height:22px;accent-color:var(--g)" });
-  pr.checked = profile?.show_presence !== false;
-  pr.onchange = async () => {
-    const { error } = await sb.from("profiles").update({ show_presence: pr.checked }).eq("id", me.id);
-    if (error) { pr.checked = !pr.checked; toast("Réglage non enregistré."); }
-    else { profile.show_presence = pr.checked; applyPresencePref(); toast(pr.checked ? "Présence en ligne activée." : "Présence en ligne masquée."); }
-  };
   const msg = h("div", { class: "mut", role: "status" });
   const pick = h("input", { type: "file", accept: "image/*", style: "display:none" });
   pick.onchange = async () => {
@@ -1723,7 +1709,7 @@ function profView() {
       toast("Photo enregistrée.");
     } catch (e) { msg.textContent = "Impossible d’envoyer la photo. Réessaie."; }
   };
-  show(h("div", { class: "top" }, h("h1", { class: "logo" }, "Profil")),
+  show(h("div", { class: "top" }, h("h1", { class: "logo" }, "Profil"), h("button", { class: "btn alt", "aria-label": "Paramètres", style: "margin-left:auto;padding:0 10px;font-size:20px", onclick: settingsView }, "⚙️")),
     h("div", { class: "body pad" },
       (() => { const d = h("div", { style: "align-self:center" }, av(profile?.display_name, profile?.avatar_url, 96)); if (profile?.avatar_url) { d.style.cursor = "pointer"; d.onclick = () => photoViewer(profile.avatar_url); } return d; })(),
       profile?.verified ? h("div", { style: "align-self:center;display:flex;align-items:center;gap:6px;font-size:14px" }, badge(), "Compte certifié") : null,
@@ -1744,17 +1730,73 @@ function profView() {
         else { profile.display_name = v; profile.status = st.value.trim(); msg.textContent = "Profil enregistré."; }
       } }, "Enregistrer"),
       msg,
-      h("label", { style: "flex-direction:row;align-items:center;gap:10px;font-weight:400;font-size:16px;cursor:pointer" }, rr, "Confirmation de lecture (✓✓)"),
-      h("div", { class: "mut", style: "font-size:13px;margin-top:-6px" }, "Si tu la désactives, tu ne verras plus non plus quand les autres ont lu tes messages."),
-      h("label", { style: "flex-direction:row;align-items:center;gap:10px;font-weight:400;font-size:16px;cursor:pointer" }, pr, "Afficher ma présence en ligne et ma dernière connexion"),
-      h("div", { class: "mut", style: "font-size:13px;margin-top:-6px" }, "Si tu la désactives, tu ne verras plus non plus quand les autres sont en ligne ou en train d’écrire."),
       h("button", { class: "btn alt", onclick: showMyQr }, "Mon code QR"),
-      h("div", { style: "display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line);padding-top:12px" },
-        h("div", { class: "mut" }, "Aide et informations"),
-        ...[["help", "Aide"], ["privacy", "Politique de confidentialité"], ["terms", "Conditions d’utilisation"]].map(([k, t]) =>
-          h("button", { class: "btn alt", style: "text-align:left;padding:0", onclick: () => legalView(k, profView) }, t)),
-        h("div", { class: "mut", style: "font-size:12px;margin-top:4px" }, "Version " + (APP_VERSION || "") + " · APK : " + (window.Capacitor ? "oui" : "non") + " · plugin retour : " + (typeof CapApp !== "undefined" && CapApp ? "oui" : "non") + " · pas : " + backDepth),
-        h("button", { class: "btn alt", style: "text-align:left;padding:0;font-size:14px", onclick: () => { toast("Actualisation…"); applyUpdate(); } }, "Actualiser l’application")),
+      h("button", { class: "btn", style: "height:48px", onclick: settingsView }, "⚙️ Paramètres")),
+    tabs("p"));
+}
+
+// ---------- Paramètres ----------
+function pwdSheet() {
+  const a = h("input", { class: "inp", type: "password", placeholder: "Nouveau mot de passe (6 caractères minimum)", autocomplete: "new-password" });
+  const msg = h("div", { class: "mut", role: "status" });
+  const sh = sheetEl(h("div", { style: "font-size:20px;font-weight:600" }, "Changer le mot de passe"), a, msg,
+    h("button", { class: "btn", onclick: async () => {
+      if (a.value.length < 6) { msg.textContent = "6 caractères minimum."; return; }
+      const { error } = await sb.auth.updateUser({ password: a.value });
+      if (error) msg.textContent = fr(error.message); else { sh.remove(); toast("Mot de passe modifié."); }
+    } }, "Enregistrer"));
+}
+function settingsView() {
+  stop();
+  const sec = (t, ...kids) => h("div", { style: "background:var(--bar);border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:10px" },
+    h("div", { style: "font-weight:600;font-size:17px" }, t), ...kids);
+  const row = (t, fn, sub) => h("button", { class: "btn alt", style: "text-align:left;padding:0;height:auto;min-height:40px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px", onclick: fn },
+    t, sub ? h("span", { class: "mut", style: "font-size:13px;font-weight:400" }, sub) : null);
+  const chk = () => h("input", { type: "checkbox", style: "width:22px;height:22px;accent-color:var(--g)" });
+  const tog = (box, label, hint) => h("div", { style: "display:flex;flex-direction:column;gap:4px" },
+    h("label", { style: "flex-direction:row;align-items:center;gap:10px;font-weight:400;font-size:16px;cursor:pointer" }, box, label),
+    h("div", { class: "mut", style: "font-size:13px" }, hint));
+  const rr = chk(); rr.checked = profile?.read_receipts !== false;
+  rr.onchange = async () => {
+    const { error } = await sb.from("profiles").update({ read_receipts: rr.checked }).eq("id", me.id);
+    if (error) { rr.checked = !rr.checked; toast("Réglage non enregistré."); }
+    else { profile.read_receipts = rr.checked; toast(rr.checked ? "Confirmation de lecture activée." : "Confirmation de lecture désactivée."); }
+  };
+  const pr = chk(); pr.checked = profile?.show_presence !== false;
+  pr.onchange = async () => {
+    const { error } = await sb.from("profiles").update({ show_presence: pr.checked }).eq("id", me.id);
+    if (error) { pr.checked = !pr.checked; toast("Réglage non enregistré."); }
+    else { profile.show_presence = pr.checked; applyPresencePref(); toast(pr.checked ? "Présence en ligne activée." : "Présence en ligne masquée."); }
+  };
+  const native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  const notifTxt = h("div", { class: "mut", style: "font-size:13px" }, native ? "Vérification…" : "Disponible dans l’application Android.");
+  const checkNotif = () => {
+    const pn = PN();
+    if (native && pn) pn.checkPermissions().then(st => { notifTxt.textContent = st.receive === "granted" ? "✓ Activées sur ce téléphone." : "Désactivées sur ce téléphone."; }, () => { notifTxt.textContent = ""; });
+    else if (native) notifTxt.textContent = "Mets à jour l’application pour gérer les notifications.";
+  };
+  checkNotif();
+  show(h("div", { class: "top" },
+      h("button", { class: "btn alt", "aria-label": "Retour", style: "padding:0 8px", onclick: profView }, "←"),
+      h("div", { style: "font-weight:600;font-size:18px" }, "Paramètres")),
+    h("div", { class: "body pad" },
+      sec("Compte",
+        row("Modifier mon nom, ma photo et mon statut", profView),
+        row("Mon code QR", showMyQr),
+        row("Changer le mot de passe", pwdSheet)),
+      sec("Confidentialité",
+        tog(rr, "Confirmation de lecture (✓✓)", "Si tu la désactives, tu ne verras plus non plus quand les autres ont lu tes messages."),
+        tog(pr, "Présence en ligne et dernière connexion", "Si tu la désactives, tu ne verras plus non plus quand les autres sont en ligne ou en train d’écrire.")),
+      sec("Notifications", notifTxt,
+        native ? row("Activer les notifications", async () => { await initPush(); checkNotif(); }) : null,
+        native ? h("div", { class: "mut", style: "font-size:13px" }, "Si le téléphone les refuse : Réglages Android, Applications, Bomoko, Notifications.") : null),
+      sec("Apparence",
+        row("Thème et fond des discussions", () => customizeView(settingsView), isPro() ? "Personnalise les couleurs de Bomoko." : "Essaie les thèmes (à garder avec Bomoko Pro).")),
+      sec("Application",
+        row("Actualiser l’application", () => { toast("Actualisation…"); applyUpdate(); }, "Charge la dernière version de Bomoko.")),
+      sec("Aide et informations",
+        ...[["help", "Aide"], ["privacy", "Politique de confidentialité"], ["terms", "Conditions d’utilisation"]].map(([k, t]) => row(t, () => legalView(k, settingsView))),
+        h("div", { class: "mut", style: "font-size:12px" }, "Bomoko · version " + (APP_VERSION || ""))),
       h("button", { class: "btn alt", onclick: async () => { const t = LS.get("fcm"); if (t) { try { await sb.rpc("unregister_device", { p_token: t }); } catch (e) {} } LS.clear(); stopPresence(); sb.auth.signOut(); } }, "Se déconnecter")),
     tabs("p"));
 }
