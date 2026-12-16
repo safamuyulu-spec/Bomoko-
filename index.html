@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-17-parametres-v12">
+<meta name="app-version" content="2026-12-17-notif-v13">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -1058,7 +1058,7 @@ function stopCalls() { if (callChan) { sb.removeChannel(callChan); callChan = nu
 
 // ---------- Notifications (application Android) ----------
 const PN = () => (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.PushNotifications) || null;
-let pushReady = false;
+let pushReady = false, pushErr = "", pushRpc = "", pushTok = "";
 async function openConvById(cid) {
   const { data: c } = await sb.from("conversations").select("id,is_group,name").eq("id", cid).maybeSingle();
   if (!c) return;
@@ -1077,10 +1077,13 @@ async function initPush() {
     if (!pushReady) {
       pushReady = true;
       await pn.addListener("registration", async t => {
-        LS.set("fcm", t.value);
-        await sb.rpc("register_device", { p_token: t.value, p_platform: "android" });
+        LS.set("fcm", t.value); pushTok = t.value;
+        try {
+          const r = await sb.rpc("register_device", { p_token: t.value, p_platform: "android" });
+          pushRpc = r && r.error ? (r.error.message || "erreur") : "ok";
+        } catch (e) { pushRpc = String((e && e.message) || e); }
       });
-      await pn.addListener("registrationError", () => {});
+      await pn.addListener("registrationError", e => { pushErr = String((e && (e.error || e.message)) || "inconnue"); });
       await pn.addListener("pushNotificationActionPerformed", a => {
         const d = (a && a.notification && a.notification.data) || {};
         if (me && d.type === "message" && d.conversation_id) openConvById(d.conversation_id);
@@ -1094,7 +1097,29 @@ async function initPush() {
     if (st.receive === "prompt" || st.receive === "prompt-with-rationale") st = await pn.requestPermissions();
     if (st.receive === "granted") await pn.register();
     else toast("Active les notifications de Bomoko dans les réglages du téléphone pour recevoir les appels et les messages.");
-  } catch (e) {}
+  } catch (e) { pushErr = pushErr || String((e && e.message) || e); }
+}
+async function diagPush() {
+  const native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  const pn = PN();
+  if (!native) return ["Cette vérification se fait dans l’application Android."];
+  if (!pn) return ["Cet APK n’a pas le composant de notifications. Il faut refaire l’APK."];
+  pushErr = ""; pushRpc = ""; pushTok = "";
+  await initPush();
+  for (let i = 0; i < 14 && !pushErr && !pushRpc; i++) await new Promise(r => setTimeout(r, 500));
+  const st = await pn.checkPermissions().catch(() => ({}));
+  return [
+    "1. Autorisation du téléphone : " + (st.receive === "granted" ? "accordée ✓" : (st.receive || "inconnue") + " ✗"),
+    "2. Adresse de notification (Firebase) : " + (pushTok ? "reçue ✓" : "non reçue ✗") + (pushErr ? "\n    Erreur : " + pushErr : ""),
+    "3. Enregistrement dans Supabase : " + (pushRpc === "ok" ? "réussi ✓" : pushRpc ? "échec ✗\n    " + pushRpc : "pas de réponse ✗")
+  ];
+}
+async function diagPushUI() {
+  toast("Vérification… (quelques secondes)");
+  const lines = await diagPush();
+  const sh = sheetEl(h("div", { style: "font-size:20px;font-weight:600" }, "Vérification des notifications"),
+    h("div", { style: "white-space:pre-wrap;font-size:15px;line-height:1.5" }, lines.join("\n")),
+    h("button", { class: "btn alt", onclick: () => sh.remove() }, "Fermer"));
 }
 
 // ---------- Fichiers, contacts partagés et codes QR ----------
@@ -1789,6 +1814,7 @@ function settingsView() {
         tog(pr, "Présence en ligne et dernière connexion", "Si tu la désactives, tu ne verras plus non plus quand les autres sont en ligne ou en train d’écrire.")),
       sec("Notifications", notifTxt,
         native ? row("Activer les notifications", async () => { await initPush(); checkNotif(); }) : null,
+        native ? row("Vérifier les notifications", diagPushUI, "Teste chaque étape et affiche ce qui ne va pas.") : null,
         native ? h("div", { class: "mut", style: "font-size:13px" }, "Si le téléphone les refuse : Réglages Android, Applications, Bomoko, Notifications.") : null),
       sec("Apparence",
         row("Thème et fond des discussions", () => customizeView(settingsView), isPro() ? "Personnalise les couleurs de Bomoko." : "Essaie les thèmes (à garder avec Bomoko Pro).")),
