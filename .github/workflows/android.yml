@@ -84,14 +84,17 @@ jobs:
               im.save(folder + "/ic_launcher.png")
               im.save(folder + "/ic_launcher_round.png")
           print("Icônes créées")
-          # Petite icône blanche pour la barre de notifications (le « B » seulement)
-          mono = Image.new("RGBA", src.size, (255, 255, 255, 0))
-          sp, mp = src.load(), mono.load()
-          for y in range(src.size[1]):
-              for x in range(src.size[0]):
-                  r, g, b, a = sp[x, y]
-                  if a > 0 and (r + g + b) / 3 > 200:
-                      mp[x, y] = (255, 255, 255, 255)
+          # Petite icône blanche pour la barre de notifications
+          if os.path.exists("notif-icon.png"):
+              mono = Image.open("notif-icon.png").convert("RGBA").resize(src.size, Image.LANCZOS)
+          else:
+              mono = Image.new("RGBA", src.size, (255, 255, 255, 0))
+              sp, mp = src.load(), mono.load()
+              for y in range(src.size[1]):
+                  for x in range(src.size[0]):
+                      r, g, b, a = sp[x, y]
+                      if a > 0 and (r + g + b) / 3 > 200:
+                          mp[x, y] = (255, 255, 255, 255)
           for d, s in {"mdpi": 24, "hdpi": 36, "xhdpi": 48, "xxhdpi": 72, "xxxhdpi": 96}.items():
               os.makedirs(R + "/drawable-" + d, exist_ok=True)
               mono.resize((s, s), Image.LANCZOS).save(R + "/drawable-" + d + "/ic_stat_bomoko.png")
