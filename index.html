@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-17-notif-v13">
+<meta name="app-version" content="2026-12-20-logo-v14">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -315,6 +315,7 @@ function authView(signup = false) {
     h("span", { style: "font-weight:700;margin-right:8px;color:#4285F4" }, "G"), "Continuer avec Google")];
   if (APPLE_LOGIN) social.push(h("button", { class: "btn alt", style: "border:1px solid var(--in);color:var(--ink)", onclick: () => oauth("apple") }, "Continuer avec Apple"));
   show(h("div", { class: "body pad auth" },
+    h("img", { src: "icon-192.png", alt: "Bomoko", style: "width:96px;height:96px;border-radius:22px;align-self:center" }),
     h("h1", { class: "logo big" }, "Bomoko"),
     h("p", { class: "mut" }, "Discute avec tes proches et crée des groupes, simplement."),
     signup && h("label", {}, "Ton nom", nm),
@@ -415,7 +416,7 @@ function bomokoAIView() {
 async function listView() {
   stop();
   const body = h("div", { class: "body" }, h("p", { class: "mut pad" }, "Chargement…"));
-  show(h("div", { class: "top" }, h("h1", { class: "logo" }, "Bomoko"), h("button", { id: "fb", class: "btn alt", style: "margin-left:auto;padding:0 10px", onclick: newView }, "Amis")), body,
+  show(h("div", { class: "top" }, h("img", { src: "icon-192.png", alt: "", style: "width:32px;height:32px;border-radius:8px" }), h("h1", { class: "logo" }, "Bomoko"), h("button", { id: "fb", class: "btn alt", style: "margin-left:auto;padding:0 10px", onclick: newView }, "Amis")), body,
     h("button", { class: "fab", "aria-label": "Nouvelle discussion", onclick: newView }, "+"), tabs("l"));
   atHome = true; syncBack();
   sb.from("friendships").select("id", { count: "exact", head: true }).eq("addressee_id", me.id).eq("status", "pending")
