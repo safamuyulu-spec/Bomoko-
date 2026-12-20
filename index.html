@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-20-logo-v14">
+<meta name="app-version" content="2026-12-21-position-meteo-v16">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -134,7 +134,8 @@ function h(t, a, ...k) {
 let atHome = false;
 const show = (...n) => { atHome = false; $.replaceChildren(...n); syncBack(); };
 let chatPend = null;
-const stop = () => { if (chan) { sb.removeChannel(chan); chan = null; } clearInterval(poll); chatPend = null; if (chatPres) { presListeners.delete(chatPres); chatPres = null; } };
+let listCh = null, listT = null;
+const stop = () => { if (listCh) { sb.removeChannel(listCh); listCh = null; } if (chan) { sb.removeChannel(chan); chan = null; } clearInterval(poll); chatPend = null; if (chatPres) { presListeners.delete(chatPres); chatPres = null; } };
 const ini = s => (s || "?").trim().charAt(0).toUpperCase();
 const av = (n, u, z) => h("div", { class: "av", style: z ? "width:" + z + "px;height:" + z + "px" + (z > 60 ? ";font-size:36px" : "") : null }, u ? h("img", { src: u, alt: "" }) : ini(n));
 const fmt = d => {
@@ -222,7 +223,7 @@ async function checkUpdate() {
 setTimeout(checkUpdate, 5000);
 setInterval(checkUpdate, 10 * 60 * 1000);
 setInterval(() => { if (navigator.onLine && outbox().length) flushOutbox(); }, 20000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkUpdate(); flushOutbox(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkUpdate(); flushOutbox(); if (window.__refreshList) window.__refreshList(); } });
 
 const fr = m =>
   /Invalid login/i.test(m) ? "E-mail ou mot de passe incorrect." :
@@ -427,23 +428,35 @@ async function listView() {
       h("div", { class: "ell", style: "font-weight:600" }, "Bomoko AI"),
       h("div", { class: "mut ell" }, "Ton assistant personnel · En préparation")),
     h("div", { class: "mut", style: "font-size:12px" }, "IA"));
-  const drawList = items => (body.replaceChildren(assistantRow, ...items.map(i => h("button", { class: "row", onclick: () => chatView(i.c, i.title, i.url) },
+  const wxc = LS.get("wx");
+  const wxRow = h("button", { class: "row", onclick: weatherView },
+    h("div", { style: "width:46px;height:46px;border-radius:50%;background:#1d4d7a;display:flex;align-items:center;justify-content:center;font-size:24px;flex:none" }, wxc && wxc.cur ? wxi(wxc.cur.weather_code)[1] : "⛅"),
+    h("div", { class: "grow" }, h("div", { class: "ell", style: "font-weight:600" }, "Météo"),
+      h("div", { class: "mut ell" }, wxc && wxc.cur ? wxc.name + " · " + Math.round(wxc.cur.temperature_2m) + "°C" : "Prévisions près de chez toi")));
+  const drawList = items => { const st = body.scrollTop; body.replaceChildren(assistantRow, wxRow, ...items.map(i => h("button", { class: "row", onclick: () => chatView(i.c, i.title, i.url) },
     avOn(i.title, i.url, 0, i.c && !i.c.is_group ? i.p : null),
     h("div", { class: "grow" },
       h("div", { class: "ell", style: "font-weight:600" }, i.title, i.v ? badge() : null),
       h("div", { class: "mut ell" }, i.l ? msgPreview(i.l) : "Aucun message")),
-    h("div", { class: "mut", style: "font-size:12px" }, i.l ? fmt(i.l.created_at) : "")))), refreshDots());
+    h("div", { class: "mut", style: "font-size:12px" }, i.l ? fmt(i.l.created_at) : "")))); refreshDots(); body.scrollTop = st; };
   const cachedList = LS.get("list:" + me.id);
   if (cachedList && cachedList.length) drawList(cachedList);
+  let tries = 0;
+  const refresh = async () => {
   const { data: mine, error } = await withTimeout(sb.from("conversation_members")
     .select("conversation_id,conversations(id,is_group,name,created_at)").eq("user_id", me.id), 10000);
-  if (error) { if (!(cachedList && cachedList.length)) body.replaceChildren(h("p", { class: "err pad" }, "Impossible de charger tes discussions. Vérifie ta connexion.")); return; }
-  if (!mine.length) { body.replaceChildren(assistantRow, h("p", { class: "mut pad" }, "Aucune discussion pour le moment. Appuie sur + pour ajouter des amis et commencer à discuter.")); return; }
+  if (error) {
+    if (!(cachedList && cachedList.length) && !tries) body.replaceChildren(h("p", { class: "err pad" }, "Impossible de charger tes discussions. Vérifie ta connexion."));
+    if (++tries < 5) setTimeout(() => { if (atHome) refresh(); }, 4000);
+    return;
+  }
+  if (!mine.length) { body.replaceChildren(assistantRow, wxRow, h("p", { class: "mut pad" }, "Aucune discussion pour le moment. Appuie sur + pour ajouter des amis et commencer à discuter.")); return; }
   const ids = mine.map(m => m.conversation_id);
   const [mem, last] = await Promise.all([
     sb.from("conversation_members").select("conversation_id,user_id,profiles(display_name,avatar_url,verified)").in("conversation_id", ids),
     sb.from("messages").select("*").in("conversation_id", ids).order("created_at", { ascending: false }).limit(300)
-  ]);
+  ].map(q => withTimeout(q, 10000)));
+  if (last.error || mem.error) { if (++tries < 5) setTimeout(() => { if (atHome) refresh(); }, 4000); return; }
   const lastBy = {};
   const hid0 = new Set(LS.get("hid") || []);
   for (const m of last.data || []) {
@@ -458,6 +471,13 @@ async function listView() {
   items.sort((a, b) => new Date(b.l?.created_at || b.c.created_at) - new Date(a.l?.created_at || a.c.created_at));
   LS.set("list:" + me.id, items);
   drawList(items);
+  };
+  window.__refreshList = () => { if (atHome) refresh(); };
+  await refresh();
+  if (listCh) sb.removeChannel(listCh);
+  listCh = sb.channel("list-" + me.id).on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, () => {
+    clearTimeout(listT); listT = setTimeout(() => { if (atHome) refresh(); }, 700);
+  }).subscribe();
 }
 
 // ---------- Conversation ----------
@@ -623,7 +643,7 @@ async function chatView(c, title, url) {
     const mine = m.sender_id === me.id;
     const opt = (t, fn) => h("button", { class: "btn alt", style: "text-align:left;font-size:17px", onclick: () => { sh.remove(); fn(); } }, t);
     const items = [];
-    if (mine && !m.media_path && !m.shared_user_id && !/^(📞|📹)/.test(m.body)) items.push(opt("✏️ Modifier", () => editMsg(m)));
+    if (mine && !m.media_path && !m.shared_user_id && !/^(📞|📹|📍)/.test(m.body)) items.push(opt("✏️ Modifier", () => editMsg(m)));
     items.push(opt("🗑️ Supprimer pour moi", () => delMe(m)));
     if (mine) items.push(opt("🗑️ Supprimer pour tous", () => delAll(m)));
     items.push(opt("Annuler", () => {}));
@@ -675,11 +695,18 @@ async function chatView(c, title, url) {
     latest.set(m.id, m);
     if (m.expires_at && Date.parse(m.expires_at) <= Date.now()) return;
     if (hidden.has(m.id)) return;
+    bumpList(c.id, m);
     hist.push(m); if (hist.length > 60) hist.shift(); if (loaded) LS.set(ckey, hist);
     const mine = m.sender_id === me.id;
     if (c.is_group && !mine) list.append(h("div", { class: "who", role: "button", style: "cursor:pointer", onclick: () => userProfileView(m.sender_id, () => chatView(c, title, url)) }, names[m.sender_id] || "Membre"));
     if (m.deleted_at) { const db = h("div", { class: "b" + (mine ? " me" : "") }); paintDeleted(db, m.id); list.append(db); bubbles.set(m.id, db); box.scrollTop = box.scrollHeight; return; }
-    if (m.media_path || m.shared_user_id) { list.append(rich(m, mine)); } else if (/^(📞|📹) Appel/.test(m.body)) {
+    if (m.media_path || m.shared_user_id) { list.append(rich(m, mine)); } else if (/^📍 Ma position\n/.test(m.body)) {
+      const pm = m.body.match(/q=(-?[\d.]+),(-?[\d.]+)/);
+      list.append(h("div", { class: "b" + (mine ? " me" : ""), style: "display:flex;flex-direction:column;gap:4px" },
+        h("div", { style: "font-weight:600" }, "📍 Position partagée"),
+        pm ? h("div", { style: "font-size:12px;opacity:.8" }, Number(pm[1]).toFixed(4) + ", " + Number(pm[2]).toFixed(4)) : null,
+        pm ? h("a", { href: "https://www.google.com/maps?q=" + pm[1] + "," + pm[2], target: "_blank", rel: "noopener", style: "color:inherit;text-decoration:underline" }, "Ouvrir dans Maps") : null));
+    } else if (/^(📞|📹) Appel/.test(m.body)) {
       list.append(h("div", { class: "b" + (mine ? " me" : ""), style: "display:flex;flex-direction:column;gap:4px" }, m.body,
         h("button", { class: "btn alt", style: "height:34px;padding:0;text-align:left;color:inherit;text-decoration:underline", onclick: () => startCall(c, title, url, m.body.startsWith("📹") ? "video" : "audio") }, "Rappeler")));
     } else {
@@ -1193,7 +1220,18 @@ async function saveMedia(m) {
     setTimeout(() => URL.revokeObjectURL(u), 15000);
   } catch (e) { if (!/cancel|abort|dismiss/i.test((e && e.message) || "")) toast("Enregistrement impossible. Réessaie."); }
 }
-const msgPreview = m => m.deleted_at ? "🚫 Message supprimé" : m.view_once ? "🔥 Vue unique" : m.body;
+function bumpList(cid, m) {
+  try {
+    if (!m.created_at) return;
+    const k = "list:" + me.id, L = LS.get(k);
+    const it = L && L.find(x => x.c && x.c.id === cid);
+    if (!it || (it.l && Date.parse(it.l.created_at) >= Date.parse(m.created_at))) return;
+    it.l = m;
+    L.sort((a, b) => new Date(b.l?.created_at || b.c.created_at) - new Date(a.l?.created_at || a.c.created_at));
+    LS.set(k, L);
+  } catch (e) {}
+}
+const msgPreview = m => m.deleted_at ? "🚫 Message supprimé" : m.view_once ? "🔥 Vue unique" : (m.body || "").startsWith("📍 Ma position") ? "📍 Position" : m.body;
 function onceBubble(m, mine, b) {
   const vid = (m.media_type || "").startsWith("video/"), kind = vid ? "Vidéo" : "Photo";
   const title = h("div", { style: "font-weight:600" }), note = h("div", { style: "font-size:12px;opacity:.8" });
@@ -1235,6 +1273,99 @@ function onceBubble(m, mine, b) {
     finally { btn.disabled = false; }
   };
   return b;
+}
+
+// ---------- Position et météo ----------
+function getPosition() {
+  return new Promise(res => {
+    if (!navigator.geolocation) { toast("La localisation n’est pas disponible sur cet appareil."); return res(null); }
+    toast("Recherche de ta position…");
+    navigator.geolocation.getCurrentPosition(
+      p => res({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      e => { toast(e && e.code === 1 ? "Autorise la localisation de Bomoko dans les réglages du téléphone." : "Position introuvable. Active le GPS et réessaie."); res(null); },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  });
+}
+async function sharePosition(c, add) {
+  const p = await getPosition();
+  if (!p) return;
+  const body = "📍 Ma position\nhttps://www.google.com/maps?q=" + p.lat.toFixed(6) + "," + p.lon.toFixed(6);
+  const { data, error } = await sb.from("messages").insert({ conversation_id: c.id, sender_id: me.id, body }).select().single();
+  if (error) toast("Envoi impossible. Réessaie."); else add(data);
+}
+const WXC = { 0: ["Ciel dégagé", "☀️"], 1: ["Plutôt dégagé", "🌤️"], 2: ["Partiellement nuageux", "⛅"], 3: ["Couvert", "☁️"], 45: ["Brouillard", "🌫️"], 48: ["Brouillard givrant", "🌫️"], 51: ["Bruine légère", "🌦️"], 53: ["Bruine", "🌦️"], 55: ["Bruine forte", "🌦️"], 56: ["Bruine verglaçante", "🌧️"], 57: ["Bruine verglaçante", "🌧️"], 61: ["Pluie légère", "🌧️"], 63: ["Pluie", "🌧️"], 65: ["Forte pluie", "🌧️"], 66: ["Pluie verglaçante", "🌧️"], 67: ["Pluie verglaçante", "🌧️"], 71: ["Neige légère", "❄️"], 73: ["Neige", "❄️"], 75: ["Forte neige", "❄️"], 77: ["Grésil", "❄️"], 80: ["Averses", "🌦️"], 81: ["Averses fortes", "🌧️"], 82: ["Averses violentes", "⛈️"], 85: ["Averses de neige", "❄️"], 86: ["Averses de neige", "❄️"], 95: ["Orage", "⛈️"], 96: ["Orage et grêle", "⛈️"], 99: ["Orage violent", "⛈️"] };
+const wxi = c => WXC[c] || ["Variable", "🌡️"];
+async function wxFetch(loc) {
+  const u = "https://api.open-meteo.com/v1/forecast?latitude=" + loc.lat + "&longitude=" + loc.lon +
+    "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m" +
+    "&hourly=temperature_2m,weather_code,precipitation_probability" +
+    "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
+    "&timezone=auto&forecast_days=7";
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);
+  try {
+    const r = await fetch(u, { signal: ctl.signal });
+    if (!r.ok) throw new Error("meteo");
+    const j = await r.json();
+    const d = { name: loc.name, lat: loc.lat, lon: loc.lon, cur: j.current, hourly: j.hourly, daily: j.daily, at: Date.now() };
+    LS.set("wx", d);
+    return d;
+  } finally { clearTimeout(t); }
+}
+function weatherView() {
+  stop();
+  let loc = LS.get("wx") || { name: "Kinshasa", lat: -4.3276, lon: 15.3136 };
+  const out = h("div", { style: "display:flex;flex-direction:column;gap:14px" }, h("p", { class: "mut" }, "Chargement…"));
+  const q = h("input", { class: "inp", placeholder: "Chercher une ville", "aria-label": "Chercher une ville", style: "flex:1" });
+  const found = h("div", { style: "display:flex;flex-direction:column;gap:4px" });
+  const card = (...k) => h("div", { style: "background:var(--bar);border-radius:16px;padding:14px 16px;display:flex;flex-direction:column;gap:10px" }, ...k);
+  const paint = (d, offline) => {
+    const [txt, ico] = wxi(d.cur.weather_code), hr = d.hourly;
+    const k0 = Math.max(0, hr.time.findIndex(t => t >= d.cur.time.slice(0, 13) + ":00"));
+    const hours = hr.time.slice(k0, k0 + 24).map((t, n) => { const i = k0 + n; return h("div", { style: "min-width:58px;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:13px" },
+      h("div", { class: "mut" }, t.slice(11, 13) + " h"), h("div", { style: "font-size:22px" }, wxi(hr.weather_code[i])[1]), h("div", {}, Math.round(hr.temperature_2m[i]) + "°"),
+      h("div", { class: "mut", style: "font-size:11px" }, (hr.precipitation_probability[i] || 0) + "%")); });
+    const days = d.daily.time.map((t, i) => h("div", { style: "display:flex;align-items:center;gap:10px" },
+      h("div", { style: "flex:1;text-transform:capitalize" }, i === 0 ? "Aujourd’hui" : new Date(t + "T12:00:00").toLocaleDateString("fr", { weekday: "long" })),
+      h("div", { class: "mut", style: "font-size:13px" }, (d.daily.precipitation_probability_max[i] || 0) + "%"),
+      h("div", { style: "font-size:22px" }, wxi(d.daily.weather_code[i])[1]),
+      h("div", { style: "min-width:76px;text-align:right" }, Math.round(d.daily.temperature_2m_max[i]) + "° / " + Math.round(d.daily.temperature_2m_min[i]) + "°")));
+    out.replaceChildren(
+      card(h("div", { class: "mut" }, d.name),
+        h("div", { style: "display:flex;align-items:center;gap:12px" }, h("div", { style: "font-size:56px" }, ico),
+          h("div", {}, h("div", { style: "font-size:44px;font-weight:700;line-height:1" }, Math.round(d.cur.temperature_2m) + "°C"), h("div", {}, txt))),
+        h("div", { class: "mut", style: "font-size:14px" }, "Ressenti " + Math.round(d.cur.apparent_temperature) + "° · Humidité " + d.cur.relative_humidity_2m + "% · Vent " + Math.round(d.cur.wind_speed_10m) + " km/h"),
+        offline ? h("div", { class: "mut", style: "font-size:12px" }, "Hors ligne · dernière mise à jour " + fmt(new Date(d.at).toISOString())) : null),
+      card(h("div", { style: "font-weight:600" }, "Prochaines heures"), h("div", { style: "display:flex;gap:6px;overflow-x:auto;padding-bottom:4px" }, ...hours)),
+      card(h("div", { style: "font-weight:600" }, "7 prochains jours"), ...days));
+  };
+  const load = async l => {
+    loc = l; out.replaceChildren(h("p", { class: "mut" }, "Chargement…"));
+    try { paint(await wxFetch(l)); }
+    catch (e) { const c = LS.get("wx"); if (c && c.cur) paint(c, true); else out.replaceChildren(h("p", { class: "err" }, "Météo indisponible. Vérifie ta connexion.")); }
+  };
+  const search = async () => {
+    const t = q.value.trim();
+    if (t.length < 2) return;
+    found.replaceChildren(h("p", { class: "mut" }, "Recherche…"));
+    try {
+      const r = await fetch("https://geocoding-api.open-meteo.com/v1/search?name=" + encodeURIComponent(t) + "&count=6&language=fr&format=json");
+      const res = ((await r.json()).results) || [];
+      const lbl = x => x.name + (x.admin1 ? ", " + x.admin1 : "") + (x.country ? " · " + x.country : "");
+      found.replaceChildren(...(res.length ? res.map(x => h("button", { class: "btn alt", style: "text-align:left", onclick: () => { found.replaceChildren(); q.value = ""; load({ name: lbl(x), lat: x.latitude, lon: x.longitude }); } }, lbl(x))) : [h("p", { class: "mut" }, "Aucune ville trouvée.")]));
+    } catch (e) { found.replaceChildren(h("p", { class: "err" }, "Recherche impossible. Vérifie ta connexion.")); }
+  };
+  q.onkeydown = e => { if (e.key === "Enter") search(); };
+  show(h("div", { class: "top" },
+      h("button", { class: "btn alt", "aria-label": "Retour", style: "padding:0 8px", onclick: listView }, "←"),
+      h("div", { style: "font-weight:600;font-size:18px" }, "Météo")),
+    h("div", { class: "body pad" },
+      h("div", { style: "display:flex;gap:8px" }, q, h("button", { class: "btn", onclick: search }, "Chercher")), found,
+      h("button", { class: "btn alt", onclick: async () => { const p = await getPosition(); if (p) load({ name: "Ma position", lat: p.lat, lon: p.lon }); } }, "📍 Utiliser ma position"),
+      out),
+    tabs("l"));
+  const c0 = LS.get("wx");
+  if (c0 && c0.cur) paint(c0, !navigator.onLine);
+  if (!c0 || !c0.cur || Date.now() - c0.at > 600000) load(loc);
 }
 
 // ---------- Messages vocaux ----------
@@ -1297,7 +1428,7 @@ function attachMenu(c, add) {
   const choose = (accept, o) => { once = !!o; fi.accept = accept; fi.click(); };
   const opt = (t, fn) => h("button", { class: "btn alt", style: "text-align:left;font-size:17px", onclick: fn }, t);
   const sh = sheetEl(fi, opt("🖼️ Photo ou vidéo", () => choose("image/*,video/*")), c.is_group ? null : opt("🔥 Photo ou vidéo à vue unique", () => choose("image/*,video/*", true)), opt("🎵 Audio", () => choose("audio/*")),
-    opt("📄 Document", () => choose(".pdf,.doc,.docx,.xls,.xlsx,.txt")), opt("👤 Contact", () => { sh.remove(); shareContact(c, add); }));
+    opt("📄 Document", () => choose(".pdf,.doc,.docx,.xls,.xlsx,.txt")), opt("👤 Contact", () => { sh.remove(); shareContact(c, add); }), opt("📍 Ma position", () => { sh.remove(); sharePosition(c, add); }));
   fi.onchange = async () => {
     const f = fi.files[0];
     if (!f) return;
@@ -1495,12 +1626,21 @@ async function statusView() {
   const { data: rows, error } = await sb.from("statuses").select("*,profiles!author_id(display_name,avatar_url,verified)")
     .gt("expires_at", now).order("created_at", { ascending: true }).limit(200);
   if (error) { body.replaceChildren(h("p", { class: "err pad" }, "Impossible de charger les statuts. Vérifie ta connexion. (" + (error.message || "erreur inconnue") + ")")); return; }
+  const shopIds = [...new Set(rows.map(s => s.shop_id).filter(Boolean))], chIds = [...new Set(rows.map(s => s.channel_id).filter(Boolean))];
+  const [shR, chR] = await Promise.all([
+    shopIds.length ? sb.from("shops").select("id,name,logo_path").in("id", shopIds) : { data: [] },
+    chIds.length ? sb.from("channels").select("id,name,avatar_path,verified").in("id", chIds) : { data: [] }]);
+  const orgs = {};
+  (shR.data || []).forEach(x => { orgs["s:" + x.id] = { kind: "Boutique", name: x.name, url: pubUrl(x.logo_path), verified: false }; });
+  (chR.data || []).forEach(x => { orgs["c:" + x.id] = { kind: "Chaîne", name: x.name, url: chAv(x.avatar_path), verified: !!x.verified }; });
+  const gkey = s => { const k = s.shop_id ? "s:" + s.shop_id : s.channel_id ? "c:" + s.channel_id : null; if (k && orgs[k]) { s.org = orgs[k]; return k; } return s.author_id; };
   const byA = new Map();
-  for (const s of rows) { if (!byA.has(s.author_id)) byA.set(s.author_id, []); byA.get(s.author_id).push(s); }
+  for (const s of rows) { const k = gkey(s); if (!byA.has(k)) byA.set(k, []); byA.get(k).push(s); }
   const mine = byA.get(me.id) || [];
   byA.delete(me.id);
   const ids = rows.filter(s => s.author_id !== me.id).map(s => s.id);
   const seen = new Set();
+  rows.forEach(s => { if (s.author_id === me.id) seen.add(s.id); });
   if (ids.length) {
     const { data } = await sb.from("status_views").select("status_id").eq("viewer_id", me.id).in("status_id", ids);
     (data || []).forEach(v => seen.add(v.status_id));
@@ -1510,8 +1650,8 @@ async function statusView() {
   const els = groups.map(g => {
     const k = g.findIndex(s => !seen.has(s.id)), last = g[g.length - 1];
     return h("button", { class: "row", onclick: () => openStatus(g, k < 0 ? 0 : k) },
-      ring(last.profiles?.avatar_url, last.profiles?.display_name, k >= 0),
-      h("div", { class: "grow" }, h("div", { style: "font-weight:600" }, last.profiles?.display_name || "Utilisateur", last.profiles?.verified ? badge() : null), h("div", { class: "mut" }, fmt(last.created_at))));
+      ring(last.org ? last.org.url : last.profiles?.avatar_url, last.org ? last.org.name : last.profiles?.display_name, k >= 0),
+      h("div", { class: "grow" }, h("div", { style: "font-weight:600" }, last.org ? last.org.name : (last.profiles?.display_name || "Utilisateur"), (last.org ? last.org.verified : last.profiles?.verified) ? badge() : null), h("div", { class: "mut" }, (last.org ? last.org.kind + " · " : "") + fmt(last.created_at))));
   });
   body.replaceChildren(
     h("button", { class: "row", onclick: () => mine.length ? openStatus(mine, 0) : composeView() },
@@ -1524,7 +1664,7 @@ async function statusView() {
 
 async function openStatus(list, i = 0) {
   const s = list[i], mine = s.author_id === me.id;
-  const name = mine ? "Mon statut" : (s.profiles?.display_name || "Utilisateur");
+  const name = s.org ? s.org.name : mine ? "Mon statut" : (s.profiles?.display_name || "Utilisateur");
   const ov = h("div", { class: "ov" });
   const close = () => { ov.remove(); statusView(); };
   const go = k => { ov.remove(); if (k >= list.length) return statusView(); openStatus(list, Math.max(0, k)); };
@@ -1534,8 +1674,8 @@ async function openStatus(list, i = 0) {
     h("div", { style: "display:flex;gap:4px;padding:calc(8px + env(safe-area-inset-top)) 12px 0" },
       list.map((_, k) => h("div", { style: "flex:1;height:3px;border-radius:2px;background:" + (k <= i ? "#fff" : "#555") }))),
     h("div", { class: "top", style: "background:none;border:0" },
-      (() => { const a = av(name, mine ? profile?.avatar_url : s.profiles?.avatar_url, 40); if (!mine) { a.style.cursor = "pointer"; a.onclick = () => { ov.remove(); userProfileView(s.author_id, statusView); }; } return a; })(),
-      h("div", { style: "flex:1;min-width:0" }, h("div", { class: "ell", style: "font-weight:600" }, name, (!mine && s.profiles?.verified) ? badge() : null), h("div", { class: "mut" }, fmt(s.created_at))),
+      (() => { const a = av(name, s.org ? s.org.url : mine ? profile?.avatar_url : s.profiles?.avatar_url, 40); if (!mine && !s.org) { a.style.cursor = "pointer"; a.onclick = () => { ov.remove(); userProfileView(s.author_id, statusView); }; } return a; })(),
+      h("div", { style: "flex:1;min-width:0" }, h("div", { class: "ell", style: "font-weight:600" }, name, (s.org ? s.org.verified : (!mine && s.profiles?.verified)) ? badge() : null), h("div", { class: "mut" }, (s.org ? s.org.kind + " · " : "") + fmt(s.created_at))),
       h("button", { class: "btn alt", "aria-label": "Fermer", style: "padding:0 10px", onclick: close }, "✕")),
     bodyEl, foot);
   $.append(ov);
@@ -1620,18 +1760,30 @@ function composeView() {
   const aud = h("select", { class: "inp", "aria-label": "Qui peut voir ce statut ?" },
     ["contacts|Mes contacts", "everyone|Tout le monde sur Bomoko", "contacts_except|Mes contacts, sauf…", "selected|Seulement certaines personnes", "only_me|Moi seulement"]
       .map(o => h("option", { value: o.split("|")[0] }, o.split("|")[1])));
+  const audBox = h("label", {}, "Qui peut le voir ?", aud);
+  const asSel = h("select", { class: "inp", "aria-label": "Publier en tant que" }, h("option", { value: "" }, "Moi"));
+  const asBox = h("label", { style: "display:none" }, "Publier en tant que", asSel);
+  Promise.all([sb.from("shops").select("id,name").eq("owner_id", me.id), sb.from("channel_members").select("role,channels(id,name)").eq("user_id", me.id).in("role", ["owner", "admin"])]).then(([a, b]) => {
+    const opts = [];
+    (a.data || []).forEach(x => opts.push(["s:" + x.id, "Boutique : " + x.name]));
+    (b.data || []).forEach(x => { if (x.channels) opts.push(["c:" + x.channels.id, "Chaîne : " + x.channels.name]); });
+    opts.forEach(([v, t]) => asSel.append(h("option", { value: v }, t)));
+    if (opts.length) asBox.style.display = "";
+  }).catch(() => {});
+  asSel.onchange = () => { audBox.style.display = asSel.value ? "none" : ""; whoBox.style.display = !asSel.value && ["contacts_except", "selected"].includes(aud.value) ? "flex" : "none"; };
   const who = picker("Chercher les personnes"), men = picker("Mentionner des personnes");
   const whoBox = h("div", { style: "display:none;flex-direction:column;gap:8px" }, h("div", { class: "mut" }, "Choisis les personnes (exclues ou seules autorisées selon ton choix)"), who.el);
   aud.onchange = () => { whoBox.style.display = ["contacts_except", "selected"].includes(aud.value) ? "flex" : "none"; };
   const go = h("button", { class: "btn", style: "flex:1" }, "Publier");
   go.onclick = async () => {
-    const a = aud.value, ids = [...who.sel.keys()], text = ta.value.trim();
+    const org = asSel.value, a = org ? "everyone" : aud.value, ids = org ? [] : [...who.sel.keys()], text = ta.value.trim();
     if (kind === "text" && !text) return toast("Écris quelque chose.");
     if (kind === "photo" && !file) return toast("Choisis une photo.");
     if (a === "selected" && !ids.length) return toast("Choisis au moins une personne.");
     go.disabled = true;
     try {
       const row = { author_id: me.id, kind, audience: a };
+      if (org) row[org.startsWith("s:") ? "shop_id" : "channel_id"] = org.slice(2);
       if (kind === "text") { row.body = text; row.bg = bg; }
       else {
         const blob = await fit(file, 1280), path = me.id + "/" + crypto.randomUUID() + ".jpg";
@@ -1656,7 +1808,7 @@ function composeView() {
       h("div", { style: "font-weight:600;font-size:18px" }, "Nouveau statut")),
     h("div", { class: "body pad" },
       h("div", { style: "display:flex;gap:8px" }, tK, pK), textBox, photoBox,
-      h("label", {}, "Qui peut le voir ?", aud), whoBox,
+      asBox, audBox, whoBox,
       h("div", { class: "mut" }, "Mentionner (facultatif)"), men.el),
     h("div", { class: "bar" }, go));
 }
