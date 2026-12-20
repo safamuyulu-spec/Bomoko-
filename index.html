@@ -59,8 +59,8 @@ label{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600}
 .fab{position:absolute;right:18px;bottom:78px;width:56px;height:56px;border-radius:50%;border:0;background:var(--g);color:#fff;font-size:30px;line-height:1}
 .err{color:#FF8A80;font-size:14px;min-height:18px}
 .ov{position:absolute;inset:0;background:#000;z-index:5;display:flex;flex-direction:column}
-.ovb{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;position:relative;overflow:hidden}
-.ovb img{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;border-radius:0}
+.ovb{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;position:relative;overflow:hidden}
+.ovb img{display:block;width:100%;height:auto;max-width:100%;max-height:100%;object-fit:contain;object-position:center;border-radius:0;flex:0 1 auto}
 .txt{font-size:26px;font-weight:600;text-align:center;overflow-wrap:anywhere;color:#fff;white-space:pre-wrap}
 .cap{margin-top:12px;text-align:center}
 .nav{position:absolute;top:0;bottom:0;width:50%;border:0;background:none}
@@ -1690,8 +1690,8 @@ async function openStatus(list, i = 0) {
   if (s.kind === "text") bodyEl.append(h("div", { class: "txt" }, s.body));
   else {
     const { data } = await sb.storage.from("statuses").createSignedUrl(s.media_path, 3600);
-    bodyEl.append(data ? h("img", { src: data.signedUrl, alt: s.body || "Photo du statut" }) : h("div", { class: "txt" }, "Photo indisponible"),
-      s.body && h("div", { class: "cap" }, s.body));
+    bodyEl.append(data ? h("img", { src: data.signedUrl, alt: s.body && s.body !== "null" ? s.body : "Photo du statut" }) : h("div", { class: "txt" }, "Photo indisponible"),
+      s.body && s.body !== "null" && h("div", { class: "cap" }, s.body));
   }
   bodyEl.append(
     h("button", { class: "nav", style: "left:0", "aria-label": "Précédent", onclick: () => go(i - 1) }),
