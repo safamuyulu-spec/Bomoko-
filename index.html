@@ -60,7 +60,7 @@ label{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600}
 .err{color:#FF8A80;font-size:14px;min-height:18px}
 .ov{position:absolute;inset:0;background:#000;z-index:5;display:flex;flex-direction:column}
 .ovb{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;position:relative;overflow:hidden}
-.ovb img{max-width:100%;max-height:70%;object-fit:contain;border-radius:8px}
+.ovb img{width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;border-radius:0}
 .txt{font-size:26px;font-weight:600;text-align:center;overflow-wrap:anywhere;color:#fff;white-space:pre-wrap}
 .cap{margin-top:12px;text-align:center}
 .nav{position:absolute;top:0;bottom:0;width:50%;border:0;background:none}
@@ -94,7 +94,15 @@ textarea{font:inherit}
 .ai-bubble.me{align-self:flex-end;background:var(--g);color:#fff;border-radius:16px 16px 4px 16px}
 .ai-suggest{border:1px solid var(--in);border-radius:18px;padding:8px 12px;background:none;color:var(--gl);font-size:13px}
 
+
+.crop-panel{display:flex;flex-direction:column;gap:10px;padding:12px;background:var(--card,#171717);border:1px solid var(--line,#333);border-radius:14px}
+.crop-stage{width:min(100%,360px);aspect-ratio:1/1;align-self:center;background:#080808;overflow:hidden;border-radius:10px;display:flex;align-items:center;justify-content:center}
+.crop-stage canvas{width:100%;height:100%;display:block;touch-action:none}
+.crop-actions{display:flex;gap:8px;flex-wrap:wrap}
+.crop-actions button{flex:1;min-width:100px}
+
 </style>
+<meta name="bomoko-revision" content="2026-12-20-statuts-whatsapp-crop-v1">
 </head>
 <body>
 <div id="app"></div>
@@ -1749,10 +1757,57 @@ function composeView() {
   const ta = h("textarea", { class: "inp", maxlength: 700, "aria-label": "Texte du statut", placeholder: "Écris ton statut…", style: "height:150px;padding:12px;font-size:20px;resize:none;background:" + bg });
   const sw = h("div", { style: "display:flex;gap:10px" }, COLORS.map(c => h("button", { "aria-label": "Couleur de fond " + c, style: "width:36px;height:36px;border-radius:50%;border:2px solid #fff;background:" + c, onclick: () => { bg = c; ta.style.background = c; } })));
   const pick = h("input", { type: "file", accept: "image/*", style: "display:none" });
-  const prev = h("img", { alt: "Aperçu de la photo", style: "max-width:100%;max-height:260px;border-radius:12px;display:none;align-self:center" });
-  pick.onchange = () => { file = pick.files[0]; if (file) { prev.src = URL.createObjectURL(file); prev.style.display = "block"; } };
+  let croppedBlob = null, cropImage = null, cropScale = 1, cropRotation = 0, cropX = 0, cropY = 0, dragging = false, dragX = 0, dragY = 0;
+  const prev = h("img", { alt: "Aperçu de la photo", style: "max-width:100%;max-height:260px;border-radius:12px;display:none;align-self:center;object-fit:contain" });
+  const cropOpen = h("button", { class: "btn alt", style: "display:none" }, "✂ Recadrer la photo (facultatif)");
+  const cropPanel = h("div", { class: "crop-panel", style: "display:none" });
+  const cropStage = h("div", { class: "crop-stage" });
+  const cropCanvas = h("canvas", { width: 600, height: 600, "aria-label": "Aperçu du recadrage" });
+  const cropCtx = cropCanvas.getContext("2d");
+  const zoom = h("input", { type: "range", min: "1", max: "3", step: "0.05", value: "1", "aria-label": "Zoom du recadrage" });
+  const cropHint = h("div", { class: "mut" }, "Déplace la photo avec ton doigt. Ajuste le zoom ou tourne-la si nécessaire.");
+  const rotateBtn = h("button", { class: "btn alt" }, "↻ Tourner");
+  const applyCrop = h("button", { class: "btn" }, "Appliquer le recadrage");
+  const cancelCrop = h("button", { class: "btn alt" }, "Annuler");
+  const drawCrop = () => {
+    if (!cropImage) return;
+    const c = cropCanvas, ctx = cropCtx, w = c.width, hgt = c.height;
+    ctx.clearRect(0, 0, w, hgt);
+    ctx.save(); ctx.translate(w / 2 + cropX, hgt / 2 + cropY); ctx.rotate(cropRotation);
+    const base = Math.max(w / cropImage.width, hgt / cropImage.height) * cropScale;
+    ctx.drawImage(cropImage, -cropImage.width * base / 2, -cropImage.height * base / 2, cropImage.width * base, cropImage.height * base);
+    ctx.restore();
+  };
+  cropCanvas.addEventListener("pointerdown", e => { dragging = true; dragX = e.clientX - cropX * cropCanvas.clientWidth / 600; dragY = e.clientY - cropY * cropCanvas.clientHeight / 600; cropCanvas.setPointerCapture(e.pointerId); });
+  cropCanvas.addEventListener("pointermove", e => { if (!dragging) return; cropX = (e.clientX - dragX) * 600 / cropCanvas.clientWidth; cropY = (e.clientY - dragY) * 600 / cropCanvas.clientHeight; drawCrop(); });
+  cropCanvas.addEventListener("pointerup", () => dragging = false);
+  cropCanvas.addEventListener("pointercancel", () => dragging = false);
+  zoom.oninput = () => { cropScale = Number(zoom.value); drawCrop(); };
+  rotateBtn.onclick = () => { cropRotation = (cropRotation + Math.PI / 2) % (Math.PI * 2); drawCrop(); };
+  cancelCrop.onclick = () => { cropPanel.style.display = "none"; };
+  applyCrop.onclick = () => cropCanvas.toBlob(blob => {
+    if (!blob) return toast("Recadrage impossible. Réessaie.");
+    croppedBlob = blob; prev.src = URL.createObjectURL(blob); cropPanel.style.display = "none";
+    toast("Recadrage appliqué.");
+  }, "image/jpeg", 0.9);
+  cropOpen.onclick = () => {
+    if (!cropImage) return;
+    croppedBlob = null; cropScale = 1; cropRotation = 0; cropX = 0; cropY = 0; zoom.value = "1";
+    drawCrop(); cropPanel.style.display = "flex";
+  };
+  cropStage.append(cropCanvas);
+  cropPanel.append(cropHint, cropStage, h("label", {}, "Zoom", zoom), h("div", { class: "crop-actions" }, rotateBtn, cancelCrop, applyCrop));
+  pick.onchange = () => {
+    file = pick.files[0]; croppedBlob = null;
+    if (file) {
+      prev.src = URL.createObjectURL(file); prev.style.display = "block"; cropOpen.style.display = "block";
+      cropImage = new Image();
+      cropImage.onload = () => { cropScale = 1; cropRotation = 0; cropX = 0; cropY = 0; drawCrop(); };
+      cropImage.src = prev.src;
+    } else { prev.style.display = "none"; cropOpen.style.display = "none"; cropPanel.style.display = "none"; }
+  };
   const cap = h("input", { class: "inp", maxlength: 300, "aria-label": "Légende", placeholder: "Légende (facultatif)" });
-  const photoBox = h("div", { style: "display:none;flex-direction:column;gap:10px" }, h("button", { class: "btn alt", onclick: () => pick.click() }, "Choisir une photo"), pick, prev, cap);
+  const photoBox = h("div", { style: "display:none;flex-direction:column;gap:10px" }, h("button", { class: "btn alt", onclick: () => pick.click() }, "Choisir une photo"), pick, prev, cropOpen, cropPanel, cap);
   const textBox = h("div", { style: "display:flex;flex-direction:column;gap:10px" }, ta, sw);
   const tK = h("button", { class: "btn", style: "flex:1" }, "Texte"), pK = h("button", { class: "btn alt", style: "flex:1" }, "Photo");
   const setKind = k => { kind = k; textBox.style.display = k === "text" ? "flex" : "none"; photoBox.style.display = k === "photo" ? "flex" : "none"; tK.className = "btn" + (k === "text" ? "" : " alt"); pK.className = "btn" + (k === "photo" ? "" : " alt"); };
@@ -1786,7 +1841,7 @@ function composeView() {
       if (org) row[org.startsWith("s:") ? "shop_id" : "channel_id"] = org.slice(2);
       if (kind === "text") { row.body = text; row.bg = bg; }
       else {
-        const blob = await fit(file, 1280), path = me.id + "/" + crypto.randomUUID() + ".jpg";
+        const blob = croppedBlob || await fit(file, 1280), path = me.id + "/" + crypto.randomUUID() + ".jpg";
         const up = await sb.storage.from("statuses").upload(path, blob, { contentType: "image/jpeg" });
         if (up.error) throw up.error;
         row.media_path = path; row.body = cap.value.trim() || null;
