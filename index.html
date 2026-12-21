@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-22-ecriture-v17">
+<meta name="app-version" content="2026-12-23-vocal-appel-statut-v18">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -710,15 +710,15 @@ async function chatView(c, title, url) {
     const mine = m.sender_id === me.id;
     if (c.is_group && !mine) list.append(h("div", { class: "who", role: "button", style: "cursor:pointer", onclick: () => userProfileView(m.sender_id, () => chatView(c, title, url)) }, names[m.sender_id] || "Membre"));
     if (m.deleted_at) { const db = h("div", { class: "b" + (mine ? " me" : "") }); paintDeleted(db, m.id); list.append(db); bubbles.set(m.id, db); box.scrollTop = box.scrollHeight; return; }
-    if (m.media_path || m.shared_user_id) { list.append(rich(m, mine)); } else if (/^📍 Ma position\n/.test(m.body)) {
+    if (m.media_path || m.shared_user_id) { list.append(rich(m, mine, { name: mine ? profile?.display_name : (names[m.sender_id] || title), url: mine ? profile?.avatar_url : (c.is_group ? null : url) })); } else if (/^📍 Ma position\n/.test(m.body)) {
       const pm = m.body.match(/q=(-?[\d.]+),(-?[\d.]+)/);
       list.append(h("div", { class: "b" + (mine ? " me" : ""), style: "display:flex;flex-direction:column;gap:4px" },
         h("div", { style: "font-weight:600" }, "📍 Position partagée"),
         pm ? h("div", { style: "font-size:12px;opacity:.8" }, Number(pm[1]).toFixed(4) + ", " + Number(pm[2]).toFixed(4)) : null,
         pm ? h("a", { href: "https://www.google.com/maps?q=" + pm[1] + "," + pm[2], target: "_blank", rel: "noopener", style: "color:inherit;text-decoration:underline" }, "Ouvrir dans Maps") : null));
     } else if (/^(📞|📹) Appel/.test(m.body)) {
-      list.append(h("div", { class: "b" + (mine ? " me" : ""), style: "display:flex;flex-direction:column;gap:4px" }, m.body,
-        h("button", { class: "btn alt", style: "height:34px;padding:0;text-align:left;color:inherit;text-decoration:underline", onclick: () => startCall(c, title, url, m.body.startsWith("📹") ? "video" : "audio") }, "Rappeler")));
+      const vid = m.body.startsWith("📹");
+      list.append(callBubble(m, mine, vid, () => startCall(c, title, url, vid ? "video" : "audio"), () => recordVoice(c, add)));
     } else {
       const b = h("div", { class: "b" + (mine ? " me" : "") }, m.body);
       if (m.edited_at) b.append(h("span", { style: "font-size:11px;margin-left:6px;opacity:.7" }, "modifié"));
@@ -729,7 +729,7 @@ async function chatView(c, title, url) {
     if (loaded && /^⏳ Messages éphémères/.test(m.body)) loadDis();
     if (mine) {
       const bb = list.lastElementChild;
-      if (bb) { const tk = h("span", { style: "font-size:11px;margin-left:6px;opacity:.85;white-space:nowrap;align-self:flex-end" }, "✓"); bb.append(tk); ticks.set(m.id, { el: tk, t: m.created_at }); }
+      if (bb) { const tk = h("span", { style: "font-size:11px;margin-left:6px;opacity:.85;white-space:nowrap;align-self:flex-end" }, "✓"); (bb._tickHost || bb).append(tk); ticks.set(m.id, { el: tk, t: m.created_at }); }
     } else markRead();
     box.scrollTop = box.scrollHeight;
   };
@@ -1171,7 +1171,7 @@ const sheetEl = (...kids) => {
 };
 
 // Affiche un message qui contient un fichier ou un contact
-function rich(m, mine) {
+function rich(m, mine, who) {
   const b = h("div", { class: "b" + (mine ? " me" : ""), style: "display:flex;flex-direction:column;gap:6px;max-width:80%" });
   if (m.shared_user_id) {
     const nm = (m.body || "").replace(/^👤 Contact : /, "");
@@ -1181,6 +1181,7 @@ function rich(m, mine) {
     return b;
   }
   if (m.view_once) return onceBubble(m, mine, b);
+  if ((m.media_type || "").startsWith("audio/") && /^🎤/.test(m.body || "")) return voiceBubble(m, mine, who || {});
   const t = m.media_type || "";
   const ph = h("div", { style: "opacity:.7" }, "Chargement…");
   b.append(ph);
@@ -1207,13 +1208,13 @@ function photoViewer(url, m) {
     m ? h("button", { class: "btn alt", style: "position:absolute;bottom:calc(14px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:0 18px", onclick: () => saveMedia(m) }, "⬇️ Enregistrer") : null);
   $.append(ov);
 }
-async function saveMedia(m) {
+async function saveMedia(m, bucket) {
   try {
     const P = window.Capacitor && window.Capacitor.Plugins;
     const native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
     if (native && !(P && P.Filesystem && P.Share)) return toast("Mets à jour l’application Bomoko (nouvel APK) pour enregistrer les fichiers.");
     toast("Préparation du fichier…");
-    const { data } = await sb.storage.from("chat-files").createSignedUrl(m.media_path, 300);
+    const { data } = await sb.storage.from(bucket || "chat-files").createSignedUrl(m.media_path, 300);
     if (!data) throw new Error("file");
     const blob = await (await fetch(data.signedUrl)).blob();
     const type = m.media_type || blob.type || "";
@@ -1383,9 +1384,99 @@ function weatherView() {
 const ICONS = {
   plus: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   mic: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
-  send: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6 3.3 10l12 2-12 2z"/></svg>'
+  send: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6 3.3 10l12 2-12 2z"/></svg>',
+  play: '<svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>',
+  phone: '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M20.01 15.38c-1.23 0-2.42-.2-3.53-.56a.977.977 0 0 0-1.01.24l-1.57 1.97c-2.83-1.35-5.48-3.9-6.89-6.83l1.95-1.66c.27-.28.35-.67.24-1.02-.37-1.11-.56-2.3-.56-3.53 0-.54-.45-.99-.99-.99H4.19C3.65 3 3 3.24 3 3.99 3 13.28 10.73 21 20.01 21c.71 0 .99-.63.99-1.18v-3.45c0-.54-.45-.99-.99-.99z"/></svg>',
+  video: '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/></svg>',
+  back: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 5l-7 7 7 7"/></svg>',
+  eye: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  share: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
+  more: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>'
 };
-const ico = n => { const e = document.createElement("span"); e.style.display = "flex"; e.innerHTML = ICONS[n]; return e; };
+const ico = (n, z) => { const e = document.createElement("span"); e.style.display = "flex"; e.innerHTML = z ? ICONS[n].replace(/width="\d+" height="\d+"/, 'width="' + z + '" height="' + z + '"') : ICONS[n]; return e; };
+const hhmm = t => new Date(t).toLocaleTimeString("fr", { hour: "2-digit", minute: "2-digit" });
+const ago = t => { const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? "À l’instant" : m < 60 ? m + " min" : Math.floor(m / 60) + " h"; };
+
+// Message vocal : avatar, lecture, forme d'onde, durée et heure
+let curVoice = null;
+function voiceBubble(m, mine, who) {
+  const mm = (m.body || "").match(/(\d+):(\d{2})\s*$/), total = mm ? +mm[1] * 60 + +mm[2] : 0;
+  const fmtS = x => Math.floor(x / 60) + ":" + String(Math.floor(x % 60)).padStart(2, "0");
+  let seed = 7; for (const ch of String(m.id || m.created_at)) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+  const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const N = 32, bars = Array.from({ length: N }, () => h("span", { style: "width:3px;border-radius:2px;background:currentColor;opacity:.35;height:" + Math.round(6 + rnd() * 20) + "px" }));
+  const knob = h("span", { style: "position:absolute;left:0;top:50%;width:12px;height:12px;border-radius:50%;background:currentColor;transform:translate(-50%,-50%);pointer-events:none" });
+  const wave = h("div", { style: "flex:1;display:flex;align-items:center;justify-content:space-between;height:34px;position:relative;cursor:pointer" }, ...bars, knob);
+  const durEl = h("span", {}, fmtS(total));
+  const playB = h("button", { class: "cbtn", "aria-label": "Lire le message vocal", style: "width:42px;height:42px;background:none;box-shadow:none;color:inherit" }, ico("play"));
+  const badge = h("span", { style: "position:absolute;right:-4px;bottom:-4px;width:20px;height:20px;border-radius:50%;background:var(--bar);color:var(--gl);display:flex;align-items:center;justify-content:center" }, ico("mic", 13));
+  const avBox = h("div", { style: "position:relative;flex:none" }, av(who.name || "", who.url || null, 44), badge);
+  const tickHost = h("span", { style: "margin-left:auto;display:flex;align-items:center;gap:6px" }, hhmm(m.created_at));
+  const b = h("div", { class: "b" + (mine ? " me" : ""), style: "display:flex;flex-direction:column;gap:2px;min-width:270px;max-width:90%" },
+    h("div", { style: "display:flex;align-items:center;gap:8px" }, avBox, playB, wave),
+    h("div", { style: "display:flex;align-items:center;font-size:12px;opacity:.9" }, h("span", { style: "margin-left:102px" }, durEl), tickHost));
+  b._tickHost = tickHost;
+  let au = null;
+  const paint = t => {
+    const T = total || (au && isFinite(au.duration) ? au.duration : 0) || 1, pr = Math.min(1, t / T), k = Math.round(pr * N);
+    bars.forEach((x, i) => { x.style.opacity = i < k ? "1" : ".35"; });
+    knob.style.left = (pr * 100) + "%";
+    durEl.textContent = t > 0 ? fmtS(t) : fmtS(total);
+  };
+  const getAudio = async () => {
+    if (au) return au;
+    const { data } = await sb.storage.from("chat-files").createSignedUrl(m.media_path, 3600);
+    if (!data) { toast("Message vocal indisponible."); return null; }
+    au = new Audio(data.signedUrl); au.preload = "auto";
+    au.ontimeupdate = () => paint(au.currentTime);
+    au.onended = () => { playB.replaceChildren(ico("play")); paint(0); };
+    return au;
+  };
+  playB.onclick = async () => {
+    const a = await getAudio(); if (!a) return;
+    if (!a.paused) { a.pause(); playB.replaceChildren(ico("play")); return; }
+    if (curVoice && curVoice !== a) { curVoice.pause(); if (curVoice._btn) curVoice._btn.replaceChildren(ico("play")); }
+    curVoice = a; a._btn = playB;
+    try { await a.play(); playB.replaceChildren(ico("pause")); } catch (e) { toast("Lecture impossible."); }
+  };
+  wave.onclick = async e => {
+    const a = await getAudio(); if (!a) return;
+    const r = wave.getBoundingClientRect(), T = total || (isFinite(a.duration) ? a.duration : 0);
+    if (T) { a.currentTime = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * T; paint(a.currentTime); }
+  };
+  return b;
+}
+
+// Appel manqué : carte avec icône, état, heure et actions
+function callBubble(m, mine, video, redial, voice) {
+  const missed = /manqu/.test(m.body || "");
+  const ic = h("div", { style: "width:46px;height:46px;border-radius:50%;background:rgba(255,255,255,.1);display:flex;align-items:center;justify-content:center;flex:none;color:" + (missed && !mine ? "#FF8A80" : "inherit") }, ico(video ? "video" : "phone"));
+  const tickHost = h("span", { style: "display:flex;align-items:center;gap:6px;font-size:11px;opacity:.85;align-self:flex-end" }, hhmm(m.created_at));
+  const act = (t, fn) => h("button", { class: "btn alt", style: "height:42px;border-top:1px solid rgba(255,255,255,.14);border-radius:0;color:inherit;font-weight:600;font-size:16px;width:100%", onclick: fn }, t);
+  const b = h("div", { class: "b" + (mine ? " me" : ""), style: "display:flex;flex-direction:column;min-width:250px;max-width:90%;padding:6px 6px 0" },
+    h("div", { style: "display:flex;align-items:center;gap:12px;background:rgba(255,255,255,.07);border-radius:12px;padding:10px 12px" }, ic,
+      h("div", { style: "flex:1;min-width:0;display:flex;flex-direction:column" }, h("div", { style: "font-weight:700" }, video ? "Appel vidéo" : "Appel vocal"),
+        h("div", { style: "opacity:.8" }, mine ? "Sans réponse" : "Appel manqué"), tickHost)),
+    act("Rappeler", redial), act("Enregistrer un message vocal", voice));
+  b._tickHost = tickHost;
+  return b;
+}
+
+// Partager un statut (texte ou photo)
+async function shareStatus(s) {
+  try {
+    const P = window.Capacitor && window.Capacitor.Plugins;
+    const native = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+    if (s.kind === "text") {
+      const t = (s.body || "") + "\n\nPublié sur Bomoko";
+      if (native && P && P.Share) { await P.Share.share({ text: t, dialogTitle: "Partager" }); return; }
+      if (navigator.share) { await navigator.share({ text: t }); return; }
+      await navigator.clipboard.writeText(t); toast("Texte copié."); return;
+    }
+    await saveMedia({ media_path: s.media_path, media_type: "image/jpeg", media_name: "statut.jpg" }, "statuses");
+  } catch (e) { if (!/cancel|abort|dismiss/i.test((e && e.message) || "")) toast("Partage impossible."); }
+}
 
 // ---------- Messages vocaux ----------
 async function recordVoice(c, add) {
@@ -1686,16 +1777,29 @@ async function openStatus(list, i = 0) {
   const name = s.org ? s.org.name : mine ? "Mon statut" : (s.profiles?.display_name || "Utilisateur");
   const ov = h("div", { class: "ov" });
   const close = () => { ov.remove(); statusView(); };
+  function statusMenu() {
+    const sh = sheetEl(
+      h("button", { class: "btn alt", style: "text-align:left;font-size:17px;color:#FF8A80", onclick: async () => { sh.remove(); await sb.from("statuses").delete().eq("id", s.id); if (s.media_path) await sb.storage.from("statuses").remove([s.media_path]); close(); } }, "🗑️ Supprimer ce statut"),
+      h("button", { class: "btn alt", style: "text-align:left;font-size:17px", onclick: () => sh.remove() }, "Annuler"));
+  }
   const go = k => { ov.remove(); if (k >= list.length) return statusView(); openStatus(list, Math.max(0, k)); };
   const bodyEl = h("div", { class: "ovb", style: s.kind === "text" ? "background:" + s.bg : null });
   const foot = h("div", { class: "mut", style: "padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px" });
   ov.append(
     h("div", { style: "display:flex;gap:4px;padding:calc(8px + env(safe-area-inset-top)) 12px 0" },
       list.map((_, k) => h("div", { style: "flex:1;height:3px;border-radius:2px;background:" + (k <= i ? "#fff" : "#555") }))),
-    h("div", { class: "top", style: "background:none;border:0" },
-      (() => { const a = av(name, s.org ? s.org.url : mine ? profile?.avatar_url : s.profiles?.avatar_url, 40); if (!mine && !s.org) { a.style.cursor = "pointer"; a.onclick = () => { ov.remove(); userProfileView(s.author_id, statusView); }; } return a; })(),
-      h("div", { style: "flex:1;min-width:0" }, h("div", { class: "ell", style: "font-weight:600" }, name, (s.org ? s.org.verified : (!mine && s.profiles?.verified)) ? badge() : null), h("div", { class: "mut" }, (s.org ? s.org.kind + " · " : "") + fmt(s.created_at))),
-      h("button", { class: "btn alt", "aria-label": "Fermer", style: "padding:0 10px", onclick: close }, "✕")),
+    h("div", { style: "display:flex;align-items:center;gap:10px;padding:8px 12px 0" },
+      h("button", { class: "cbtn", "aria-label": "Fermer", style: "background:none;box-shadow:none;color:#fff;width:40px;height:40px", onclick: close }, ico("back")),
+      (() => {
+        const w = h("div", { style: "position:relative;flex:none" }, av(name, s.org ? s.org.url : mine ? profile?.avatar_url : s.profiles?.avatar_url, 42));
+        if (mine) w.append(h("button", { "aria-label": "Ajouter un statut", style: "position:absolute;right:-4px;bottom:-4px;width:22px;height:22px;border-radius:50%;border:2px solid #000;background:#fff;color:#000;display:flex;align-items:center;justify-content:center;padding:0", onclick: () => { ov.remove(); composeView(); } }, ico("plus", 14)));
+        else if (!s.org) { w.style.cursor = "pointer"; w.onclick = () => { ov.remove(); userProfileView(s.author_id, statusView); }; }
+        return w;
+      })(),
+      h("div", { style: "flex:1;min-width:0" },
+        h("div", { class: "ell", style: "font-weight:600;color:#fff" }, name, (s.org ? s.org.verified : (!mine && s.profiles?.verified)) ? badge() : null),
+        h("div", { style: "color:#ccc;font-size:14px" }, ago(s.created_at) + (s.org ? " · " + s.org.kind : ""))),
+      mine ? h("button", { class: "cbtn", "aria-label": "Plus d’options", style: "background:none;box-shadow:none;color:#fff;width:40px;height:40px", onclick: () => statusMenu() }, ico("more")) : null),
     bodyEl, foot);
   $.append(ov);
   if (s.kind === "text") bodyEl.append(h("div", { class: "txt" }, s.body));
@@ -1714,14 +1818,16 @@ async function openStatus(list, i = 0) {
   const ms = (mn.data || []).map(m => m.profiles?.display_name).filter(Boolean);
   if (ms.length) foot.append(h("div", {}, "Mentionne : " + ms.join(", ")));
   if (mine) {
-    const v = (vw && vw.data) || [];
-    if ((lk.data || []).length) foot.append(h("div", {}, "♥ " + lk.data.length + " : " + lk.data.map(x => x.profiles?.display_name).join(", ")));
-    foot.append(h("div", {}, "Vu par " + v.length + (v.length ? " : " + v.map(x => x.profiles?.display_name).join(", ") : "")),
-      h("button", { class: "btn alt", onclick: async () => {
-        await sb.from("statuses").delete().eq("id", s.id);
-        if (s.media_path) await sb.storage.from("statuses").remove([s.media_path]);
-        close();
-      } }, "Supprimer ce statut"));
+    const v = (vw && vw.data) || [], lks = lk.data || [];
+    const who = () => { const sh = sheetEl(h("div", { style: "font-size:20px;font-weight:600" }, "Vu par " + v.length),
+      ...(v.length ? v.map(x => h("div", { style: "display:flex;justify-content:space-between;gap:10px" }, h("span", {}, x.profiles?.display_name || "Utilisateur"), h("span", { class: "mut" }, fmt(x.viewed_at)))) : [h("p", { class: "mut" }, "Personne n’a encore vu ce statut.")]),
+      lks.length ? h("div", { style: "font-weight:600;margin-top:6px" }, "♥ " + lks.length + " j’aime") : null,
+      ...lks.map(x => h("div", {}, x.profiles?.display_name || "Utilisateur")),
+      h("button", { class: "btn alt", onclick: () => sh.remove() }, "Fermer")); };
+    foot.append(h("div", { style: "display:flex;align-items:center;gap:10px" },
+      h("button", { class: "cbtn", style: "width:auto;border-radius:26px;padding:0 20px;gap:10px;height:50px;color:#fff;background:#222", onclick: who }, ico("eye"), v.length + " vue" + (v.length > 1 ? "s" : "") + (lks.length ? " · ♥ " + lks.length : "")),
+      h("div", { style: "flex:1" }),
+      h("button", { class: "cbtn", "aria-label": "Partager", style: "background:#222;color:#fff", onclick: () => shareStatus(s) }, ico("share"))));
   } else {
     await sb.from("status_views").upsert({ status_id: s.id, viewer_id: me.id }, { onConflict: "status_id,viewer_id", ignoreDuplicates: true });
     let liked = (lk.data || []).some(x => x.user_id === me.id);
