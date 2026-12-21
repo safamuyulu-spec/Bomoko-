@@ -57,10 +57,10 @@ jobs:
           cp google-services.json android/app/google-services.json
           npx cap sync android
 
-      - name: Autorisations (caméra, micro, vibreur)
+      - name: Autorisations (caméra, micro, vibreur, position)
         run: |
           M=android/app/src/main/AndroidManifest.xml
-          for p in CAMERA RECORD_AUDIO MODIFY_AUDIO_SETTINGS VIBRATE POST_NOTIFICATIONS; do
+          for p in CAMERA RECORD_AUDIO MODIFY_AUDIO_SETTINGS VIBRATE POST_NOTIFICATIONS ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION; do
             sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.${p}\" />\n</manifest>#" "$M"
           done
           sed -i 's#</manifest>#    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <uses-feature android:name="android.hardware.microphone" android:required="false" />\n</manifest>#' "$M"
