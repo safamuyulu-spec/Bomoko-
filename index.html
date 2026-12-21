@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-21-position-meteo-v16">
+<meta name="app-version" content="2026-12-22-ecriture-v17">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -56,6 +56,13 @@ label{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600}
 .bar{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--bar)}
 .bar .inp{flex:1;min-width:0}
 .bar .btn{flex:none}
+.cbar{display:flex;align-items:center;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+.cbar .cbtn{width:46px;height:46px;border-radius:50%;border:0;background:var(--bar);color:var(--ink);display:flex;align-items:center;justify-content:center;flex:none;padding:0;box-shadow:inset 0 0 0 1px var(--line)}
+.cbar .pill{flex:1;min-width:0;display:flex;align-items:center;gap:6px;height:50px;border-radius:26px;background:var(--bar);padding:0 5px 0 18px;box-shadow:inset 0 0 0 1px var(--line)}
+.cbar .cin{flex:1;min-width:0;height:100%;border:0;background:none;color:var(--ink);font:inherit;outline:none;padding:0}
+.cbar .cin::placeholder{color:var(--mut)}
+.cbar .act{width:40px;height:40px;border-radius:50%;border:0;background:var(--gl);color:var(--bg);display:flex;align-items:center;justify-content:center;flex:none;padding:0}
+.cbar .act:disabled{opacity:.5}
 .fab{position:absolute;right:18px;bottom:78px;width:56px;height:56px;border-radius:50%;border:0;background:var(--g);color:#fff;font-size:30px;line-height:1}
 .err{color:#FF8A80;font-size:14px;min-height:18px}
 .ov{position:absolute;inset:0;background:#000;z-index:5;display:flex;flex-direction:column}
@@ -357,8 +364,8 @@ function bomokoAIView() {
   let history = LS.get(key) || [];
   const list = h("div", { class: "msgs", style: "gap:12px" });
   const box = h("div", { class: "body", style: "display:flex;flex-direction:column" }, list);
-  const inp = h("input", { class: "inp", "aria-label": "Écrire à Bomoko AI", placeholder: "Pose une question à Bomoko AI…", maxlength: 2000 });
-  const send = h("button", { class: "btn", style: "padding:0 14px" }, "Envoyer");
+  const inp = h("input", { class: "cin", "aria-label": "Écrire à Bomoko AI", placeholder: "Pose une question à Bomoko AI…", maxlength: 2000, enterkeyhint: "send" });
+  const send = h("button", { class: "act", "aria-label": "Envoyer" }, ico("send"));
 
   const paint = () => {
     list.replaceChildren();
@@ -408,7 +415,7 @@ function bomokoAIView() {
     ),
     box,
     suggestions,
-    h("div", { class: "bar" }, inp, send)
+    h("div", { class: "cbar" }, h("div", { class: "pill" }, inp, send))
   );
   paint();
 }
@@ -485,8 +492,11 @@ async function chatView(c, title, url) {
   stop();
   const list = h("div", { class: "msgs" });
   const box = h("div", { class: "body", "data-chat": "1" }, list);
-  const inp = h("input", { class: "inp", "aria-label": "Écrire un message", placeholder: "Écrire un message", maxlength: 4000 });
-  const send = h("button", { class: "btn" }, "Envoyer");
+  const inp = h("input", { class: "cin", "aria-label": "Écrire un message", placeholder: "Écrire un message", maxlength: 4000, enterkeyhint: "send" });
+  const send = h("button", { class: "act", "aria-label": "Envoyer", style: "display:none" }, ico("send"));
+  const micB = h("button", { class: "act", "aria-label": "Enregistrer un message vocal", onclick: () => recordVoice(c, add) }, ico("mic"));
+  const sync = () => { const has = inp.value.trim().length > 0; send.style.display = has ? "flex" : "none"; micB.style.display = has ? "none" : "flex"; };
+  inp.addEventListener("input", sync);
   const sub = h("div", { class: "mut ell" });
   const tn = h("div", { class: "ell", style: "font-weight:600" }, title);
   const callBtn = k => c.is_group ? null : h("button", { class: "btn alt", "aria-label": k === "audio" ? "Appel audio" : "Appel vidéo", style: "padding:0 10px;font-size:20px", onclick: () => startCall(c, title, url, k) }, k === "audio" ? "📞" : "📹");
@@ -496,9 +506,9 @@ async function chatView(c, title, url) {
       h("button", { class: "btn alt", "aria-label": "Retour", style: "padding:0 8px", onclick: listView }, "←"),
       hdr,
       disBtn, callBtn("audio"), callBtn("video")),
-    box, h("div", { class: "bar" },
-      h("button", { class: "btn alt", "aria-label": "Joindre un fichier ou un contact", style: "padding:0 8px;font-size:22px", onclick: () => attachMenu(c, add) }, "📎"), inp,
-      h("button", { class: "btn alt", "aria-label": "Enregistrer un message vocal", style: "padding:0 8px;font-size:22px", onclick: () => recordVoice(c, add) }, "🎤"), send));
+    box, h("div", { class: "cbar" },
+      h("button", { class: "cbtn", "aria-label": "Joindre un fichier, une position ou un contact", onclick: () => attachMenu(c, add) }, ico("plus")),
+      h("div", { class: "pill" }, inp, micB, send)));
 
   const names = {}, reads = {}, delivs = {};
   const bubbles = new Map(), latest = new Map(), hidden = new Set(LS.get("hid") || []);
@@ -770,8 +780,9 @@ async function chatView(c, title, url) {
       toast("Hors ligne : le message partira au retour du réseau.");
     } else { inp.value = t; toast("Message non envoyé. Réessaie."); }
   };
-  send.onclick = doSend;
-  inp.onkeydown = e => { if (e.key === "Enter") doSend(); };
+  const go = () => { Promise.resolve(doSend()).then(sync, sync); sync(); };
+  send.onclick = go;
+  inp.onkeydown = e => { if (e.key === "Enter") go(); };
 }
 
 // ---------- Amis, demandes et groupes ----------
@@ -1367,6 +1378,14 @@ function weatherView() {
   if (c0 && c0.cur) paint(c0, !navigator.onLine);
   if (!c0 || !c0.cur || Date.now() - c0.at > 600000) load(loc);
 }
+
+// ---------- Icônes de la zone d'écriture ----------
+const ICONS = {
+  plus: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  mic: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+  send: '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6 3.3 10l12 2-12 2z"/></svg>'
+};
+const ico = n => { const e = document.createElement("span"); e.style.display = "flex"; e.innerHTML = ICONS[n]; return e; };
 
 // ---------- Messages vocaux ----------
 async function recordVoice(c, add) {
