@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-23-vocal-appel-statut-v18">
+<meta name="app-version" content="2026-12-24-statut-photo-v19">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -57,12 +57,14 @@ label{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600}
 .bar .inp{flex:1;min-width:0}
 .bar .btn{flex:none}
 .cbar{display:flex;align-items:center;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
-.cbar .cbtn{width:46px;height:46px;border-radius:50%;border:0;background:var(--bar);color:var(--ink);display:flex;align-items:center;justify-content:center;flex:none;padding:0;box-shadow:inset 0 0 0 1px var(--line)}
+.cbtn{width:46px;height:46px;border-radius:50%;border:0;background:var(--bar);color:var(--ink);display:flex;align-items:center;justify-content:center;flex:none;padding:0;box-shadow:inset 0 0 0 1px var(--line)}
 .cbar .pill{flex:1;min-width:0;display:flex;align-items:center;gap:6px;height:50px;border-radius:26px;background:var(--bar);padding:0 5px 0 18px;box-shadow:inset 0 0 0 1px var(--line)}
 .cbar .cin{flex:1;min-width:0;height:100%;border:0;background:none;color:var(--ink);font:inherit;outline:none;padding:0}
 .cbar .cin::placeholder{color:var(--mut)}
 .cbar .act{width:40px;height:40px;border-radius:50%;border:0;background:var(--gl);color:var(--bg);display:flex;align-items:center;justify-content:center;flex:none;padding:0}
 .cbar .act:disabled{opacity:.5}
+.ovb .stimg{width:100%;height:100%;max-width:none;max-height:none;object-fit:contain;border-radius:0}
+.cap.ph{position:absolute;left:0;right:0;bottom:0;margin:0;padding:40px 16px 16px;background:linear-gradient(transparent,rgba(0,0,0,.75));z-index:1}
 .fab{position:absolute;right:18px;bottom:78px;width:56px;height:56px;border-radius:50%;border:0;background:var(--g);color:#fff;font-size:30px;line-height:1}
 .err{color:#FF8A80;font-size:14px;min-height:18px}
 .ov{position:absolute;inset:0;background:#000;z-index:5;display:flex;flex-direction:column}
@@ -1478,6 +1480,67 @@ async function shareStatus(s) {
   } catch (e) { if (!/cancel|abort|dismiss/i.test((e && e.message) || "")) toast("Partage impossible."); }
 }
 
+// ---------- Recadrage facultatif d'une photo ----------
+function cropView(file, done) {
+  const url = URL.createObjectURL(file);
+  const img = h("img", { src: url, alt: "Photo à recadrer", draggable: "false", style: "display:block;max-width:100vw;max-height:calc(100vh - 230px);user-select:none;-webkit-user-drag:none" });
+  const wrap = h("div", { style: "position:relative;touch-action:none" }, img);
+  const frame = h("div", { style: "position:absolute;border:2px solid #fff;box-shadow:0 0 0 9999px rgba(0,0,0,.55);touch-action:none;cursor:move" });
+  ["tl", "tr", "bl", "br"].forEach(c => {
+    const e = h("div", { style: "position:absolute;width:34px;height:34px;touch-action:none;" + (c[0] === "t" ? "top:-17px;" : "bottom:-17px;") + (c[1] === "l" ? "left:-17px;" : "right:-17px;") }, h("div", { style: "position:absolute;inset:8px;border-radius:50%;background:#fff" }));
+    e.dataset.c = c; frame.append(e);
+  });
+  wrap.append(frame);
+  let dw = 0, dh = 0, F = { x: 0, y: 0, w: 0, h: 0 }, ratio = null, st = null;
+  const draw = () => { Object.assign(frame.style, { left: F.x + "px", top: F.y + "px", width: F.w + "px", height: F.h + "px" }); };
+  const pt = ev => { const r = wrap.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
+  frame.addEventListener("pointerdown", ev => {
+    ev.preventDefault(); frame.setPointerCapture(ev.pointerId);
+    const hc = ev.target.closest("[data-c]"), [px, py] = pt(ev);
+    st = hc ? { mode: "size", ax: hc.dataset.c[1] === "l" ? F.x + F.w : F.x, ay: hc.dataset.c[0] === "t" ? F.y + F.h : F.y } : { mode: "move", ox: px - F.x, oy: py - F.y };
+  });
+  frame.addEventListener("pointermove", ev => {
+    if (!st) return;
+    const [x0, y0] = pt(ev), px = Math.min(dw, Math.max(0, x0)), py = Math.min(dh, Math.max(0, y0));
+    if (st.mode === "move") { F.x = Math.min(dw - F.w, Math.max(0, x0 - st.ox)); F.y = Math.min(dh - F.h, Math.max(0, y0 - st.oy)); }
+    else {
+      const maxW = px < st.ax ? st.ax : dw - st.ax, maxH = py < st.ay ? st.ay : dh - st.ay;
+      let w = Math.max(40, Math.abs(px - st.ax)), hh = Math.max(40, Math.abs(py - st.ay));
+      if (ratio) { w = Math.min(w, maxW, maxH * ratio); hh = w / ratio; } else { w = Math.min(w, maxW); hh = Math.min(hh, maxH); }
+      F = { x: px < st.ax ? st.ax - w : st.ax, y: py < st.ay ? st.ay - hh : st.ay, w, h: hh };
+    }
+    draw();
+  });
+  const end = () => { st = null; };
+  frame.addEventListener("pointerup", end); frame.addEventListener("pointercancel", end);
+  const presets = [["Libre", null], ["Plein écran 9:16", 9 / 16], ["Carré 1:1", 1], ["4:5", 4 / 5], ["16:9", 16 / 9]];
+  const btns = presets.map(([t, r]) => h("button", { class: "btn alt", style: "flex:none;height:40px;padding:0 14px;font-size:14px", onclick: () => setRatio(r) }, t));
+  const setRatio = r => {
+    ratio = r;
+    if (!r) F = { x: 0, y: 0, w: dw, h: dh };
+    else { const w = Math.min(dw, dh * r); F = { x: (dw - w) / 2, y: (dh - w / r) / 2, w, h: w / r }; }
+    btns.forEach((b, k) => { b.className = "btn" + (presets[k][1] === r ? "" : " alt"); });
+    draw();
+  };
+  img.onload = () => { const r = img.getBoundingClientRect(); dw = r.width; dh = r.height; setRatio(null); };
+  const close = () => { URL.revokeObjectURL(url); ov.remove(); };
+  const finish = () => {
+    const k0 = img.naturalWidth / dw, sx = F.x * k0, sy = F.y * k0, sw = F.w * k0, sh = F.h * k0;
+    const k = Math.min(1, 1600 / Math.max(sw, sh)), c = document.createElement("canvas");
+    c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+    c.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    c.toBlob(b => { close(); if (b) done(b); }, "image/jpeg", 0.85);
+  };
+  const ov = h("div", { class: "ov", style: "z-index:8;background:#000" },
+    h("div", { style: "display:flex;align-items:center;justify-content:space-between;padding:calc(10px + env(safe-area-inset-top)) 12px 10px" },
+      h("button", { class: "btn alt", "aria-label": "Fermer", onclick: close }, "Annuler"),
+      h("div", { style: "font-weight:600" }, "Recadrer"),
+      h("button", { class: "btn", onclick: finish }, "Terminer")),
+    h("div", { style: "flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden" }, wrap),
+    h("div", { style: "display:flex;gap:8px;overflow-x:auto;padding:12px 12px calc(12px + env(safe-area-inset-bottom))" }, ...btns));
+  $.append(ov);
+}
+
 // ---------- Messages vocaux ----------
 async function recordVoice(c, add) {
   if (!navigator.mediaDevices || !window.MediaRecorder) return toast("Messages vocaux indisponibles sur ce navigateur.");
@@ -1783,7 +1846,7 @@ async function openStatus(list, i = 0) {
       h("button", { class: "btn alt", style: "text-align:left;font-size:17px", onclick: () => sh.remove() }, "Annuler"));
   }
   const go = k => { ov.remove(); if (k >= list.length) return statusView(); openStatus(list, Math.max(0, k)); };
-  const bodyEl = h("div", { class: "ovb", style: s.kind === "text" ? "background:" + s.bg : null });
+  const bodyEl = h("div", { class: "ovb", style: s.kind === "text" ? "background:" + s.bg : "padding:0" });
   const foot = h("div", { class: "mut", style: "padding:10px 14px calc(10px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px" });
   ov.append(
     h("div", { style: "display:flex;gap:4px;padding:calc(8px + env(safe-area-inset-top)) 12px 0" },
@@ -1805,8 +1868,9 @@ async function openStatus(list, i = 0) {
   if (s.kind === "text") bodyEl.append(h("div", { class: "txt" }, s.body));
   else {
     const { data } = await sb.storage.from("statuses").createSignedUrl(s.media_path, 3600);
-    bodyEl.append(data ? h("img", { src: data.signedUrl, alt: s.body || "Photo du statut" }) : h("div", { class: "txt" }, "Photo indisponible"),
-      s.body && h("div", { class: "cap" }, s.body));
+    const capTxt = s.body && !/^(null|undefined)$/i.test(String(s.body).trim()) ? s.body : "";
+    bodyEl.append(data ? h("img", { class: "stimg", src: data.signedUrl, alt: capTxt || "Photo du statut" }) : h("div", { class: "txt" }, "Photo indisponible"),
+      capTxt ? h("div", { class: "cap ph" }, capTxt) : null);
   }
   bodyEl.append(
     h("button", { class: "nav", style: "left:0", "aria-label": "Précédent", onclick: () => go(i - 1) }),
@@ -1870,14 +1934,17 @@ async function openStatus(list, i = 0) {
 
 function composeView() {
   stop();
-  let kind = "text", bg = COLORS[0], file = null;
+  let kind = "text", bg = COLORS[0], file = null, cropped = null;
   const ta = h("textarea", { class: "inp", maxlength: 700, "aria-label": "Texte du statut", placeholder: "Écris ton statut…", style: "height:150px;padding:12px;font-size:20px;resize:none;background:" + bg });
   const sw = h("div", { style: "display:flex;gap:10px" }, COLORS.map(c => h("button", { "aria-label": "Couleur de fond " + c, style: "width:36px;height:36px;border-radius:50%;border:2px solid #fff;background:" + c, onclick: () => { bg = c; ta.style.background = c; } })));
   const pick = h("input", { type: "file", accept: "image/*", style: "display:none" });
   const prev = h("img", { alt: "Aperçu de la photo", style: "max-width:100%;max-height:260px;border-radius:12px;display:none;align-self:center" });
-  pick.onchange = () => { file = pick.files[0]; if (file) { prev.src = URL.createObjectURL(file); prev.style.display = "block"; } };
+  const resetBtn = h("button", { class: "btn alt", style: "display:none", onclick: () => { cropped = null; prev.src = URL.createObjectURL(file); resetBtn.style.display = "none"; } }, "↺ Garder la photo entière");
+  const cropBtn = h("button", { class: "btn alt", style: "display:none", onclick: () => { if (file) cropView(file, b => { cropped = b; prev.src = URL.createObjectURL(b); resetBtn.style.display = ""; }); } }, "✂️ Recadrer (facultatif)");
+  const cropNote = h("div", { class: "mut", style: "font-size:13px;display:none" }, "Sans recadrage, ta photo est publiée en entier.");
+  pick.onchange = () => { file = pick.files[0]; cropped = null; resetBtn.style.display = "none"; if (file) { prev.src = URL.createObjectURL(file); prev.style.display = "block"; cropBtn.style.display = ""; cropNote.style.display = ""; } };
   const cap = h("input", { class: "inp", maxlength: 300, "aria-label": "Légende", placeholder: "Légende (facultatif)" });
-  const photoBox = h("div", { style: "display:none;flex-direction:column;gap:10px" }, h("button", { class: "btn alt", onclick: () => pick.click() }, "Choisir une photo"), pick, prev, cap);
+  const photoBox = h("div", { style: "display:none;flex-direction:column;gap:10px" }, h("button", { class: "btn alt", onclick: () => pick.click() }, "Choisir une photo"), pick, prev, cropBtn, resetBtn, cropNote, cap);
   const textBox = h("div", { style: "display:flex;flex-direction:column;gap:10px" }, ta, sw);
   const tK = h("button", { class: "btn", style: "flex:1" }, "Texte"), pK = h("button", { class: "btn alt", style: "flex:1" }, "Photo");
   const setKind = k => { kind = k; textBox.style.display = k === "text" ? "flex" : "none"; photoBox.style.display = k === "photo" ? "flex" : "none"; tK.className = "btn" + (k === "text" ? "" : " alt"); pK.className = "btn" + (k === "photo" ? "" : " alt"); };
@@ -1911,7 +1978,7 @@ function composeView() {
       if (org) row[org.startsWith("s:") ? "shop_id" : "channel_id"] = org.slice(2);
       if (kind === "text") { row.body = text; row.bg = bg; }
       else {
-        const blob = await fit(file, 1280), path = me.id + "/" + crypto.randomUUID() + ".jpg";
+        const blob = cropped || await fit(file, 1600), path = me.id + "/" + crypto.randomUUID() + ".jpg";
         const up = await sb.storage.from("statuses").upload(path, blob, { contentType: "image/jpeg" });
         if (up.error) throw up.error;
         row.media_path = path; row.body = cap.value.trim() || null;
