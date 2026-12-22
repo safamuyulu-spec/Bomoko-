@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-24-statut-photo-v19">
+<meta name="app-version" content="2026-12-24-statut-photo-v20">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -1264,7 +1264,9 @@ function onceBubble(m, mine, b) {
     try {
       const { data: su } = await sb.storage.from("chat-files").createSignedUrl(m.media_path, 300);
       if (!su) throw new Error("file");
-      const blob = await (await fetch(su.signedUrl)).blob();
+      const res = await fetch(su.signedUrl);
+      if (!res.ok) throw new Error("file");
+      const blob = await res.blob();
       const { error } = await sb.rpc("open_view_once", { p_id: m.id });
       if (error) {
         if (/vu|deja/i.test(error.message || "")) { toast("Déjà ouverte."); paint({ ...m, viewed_at: new Date().toISOString() }); }
@@ -1870,7 +1872,7 @@ async function openStatus(list, i = 0) {
     const { data } = await sb.storage.from("statuses").createSignedUrl(s.media_path, 3600);
     const capTxt = s.body && !/^(null|undefined)$/i.test(String(s.body).trim()) ? s.body : "";
     bodyEl.append(data ? h("img", { class: "stimg", src: data.signedUrl, alt: capTxt || "Photo du statut" }) : h("div", { class: "txt" }, "Photo indisponible"),
-      capTxt ? h("div", { class: "cap ph" }, capTxt) : null);
+      ...(capTxt ? [h("div", { class: "cap ph" }, capTxt)] : []));
   }
   bodyEl.append(
     h("button", { class: "nav", style: "left:0", "aria-label": "Précédent", onclick: () => go(i - 1) }),
