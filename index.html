@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="2026-12-24-statut-photo-v20">
+<meta name="app-version" content="2026-12-24-boutique-catalogue-v21">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
@@ -2620,7 +2620,7 @@ const PAGES = {
       "• Quand une nouvelle version existe, un bandeau jaune s’affiche : appuie sur « Mettre à jour »."]],
     ["Boutiques", [
       "• L’onglet Boutiques liste les boutiques de Bomoko : cherche par nom, catégorie ou ville, ouvre une boutique pour voir son catalogue et écris au vendeur.",
-      "• Avec Bomoko Pro, tu peux créer ta boutique (Profil, puis « Ma boutique ») : ajoute des produits avec photo et prix (100 maximum), ouvre ou ferme ta boutique, et partage son lien ou son code QR. Tout le monde peut voir une boutique, même sans compte Bomoko.",
+      "• Avec Bomoko Pro, tu peux créer ta boutique (Profil, puis « Ma boutique ») : ajoute des produits avec photo et prix (sans limite), ouvre ou ferme ta boutique, et partage son lien ou son code QR. Tout le monde peut voir une boutique, même sans compte Bomoko.",
       "• Les commandes dans la discussion arrivent bientôt."]],
     ["Boutiques et commandes", [
       "• L’onglet Boutiques liste les boutiques des vendeurs Pro. Ouvre une boutique, ajoute des produits au panier, puis « Envoyer la commande ».",
@@ -2776,7 +2776,7 @@ function qrSheet(link, title, hint) {
 }
 function proSell() {
   const sh = sheetEl(h("div", { style: "font-size:20px;font-weight:600" }, "Vends avec Bomoko Pro"),
-    h("div", {}, "• Ta boutique en ligne avec ton catalogue (100 produits)"),
+    h("div", {}, "• Ta boutique en ligne avec un catalogue sans limite"),
     h("div", {}, "• Un lien et un code QR à partager partout"),
     h("div", {}, "• Un panier et des commandes avec suivi (nouvelle, confirmée, prête, livrée)"),
     h("div", {}, "• Des chaînes de diffusion : publie pour tes abonnés (texte, photos, vidéos, audios)"),
@@ -2812,6 +2812,40 @@ async function shopsView() {
   load();
 }
 
+// Catalogue sans limite : chargé par pages, avec recherche
+const PAGE = 24;
+function catalog(shopId, card, wrapStyle, emptyText, onPage) {
+  const q = h("input", { class: "inp", type: "search", "aria-label": "Chercher un produit", placeholder: "Chercher un produit" });
+  const title = h("div", { style: "font-weight:600" }, "Catalogue");
+  const list = h("div", { style: wrapStyle });
+  const msg = h("p", { class: "mut" });
+  const more = h("button", { class: "btn alt", style: "display:none" }, "Voir plus");
+  let from = 0, seq = 0, tm;
+  const load = async reset => {
+    const n = ++seq, t = q.value.trim().replace(/[%,()*]/g, "");
+    if (reset) from = 0;
+    more.disabled = true; msg.textContent = "Chargement…";
+    let r = sb.from("products").select("*", { count: "exact" }).eq("shop_id", shopId)
+      .order("created_at", { ascending: false }).order("id").range(from, from + PAGE - 1);
+    if (t) r = r.ilike("name", "%" + t + "%");
+    const { data, error, count } = await r;
+    if (n !== seq) return;
+    more.disabled = false;
+    if (error) { msg.textContent = "Impossible de charger le catalogue."; more.style.display = ""; return; }
+    if (reset) list.replaceChildren();
+    if (onPage) onPage(data);
+    list.append(...data.map(card));
+    from += data.length;
+    title.textContent = "Catalogue (" + count + ")";
+    msg.textContent = count ? "" : (t ? "Aucun produit trouvé." : emptyText);
+    more.style.display = from < count ? "" : "none";
+  };
+  more.onclick = () => load(false);
+  q.oninput = () => { clearTimeout(tm); tm = setTimeout(() => load(true), 300); };
+  load(true);
+  return { title, nodes: [q, list, msg, more] };
+}
+
 // Vitrine d'une boutique (visible aussi sans compte)
 async function shopView(slug, back) {
   stop();
@@ -2822,7 +2856,14 @@ async function shopView(slug, back) {
       h("div", { style: "font-weight:600;font-size:18px" }, "Boutique")), body);
   const { data: s, error } = await sb.from("shops").select("*").eq("slug", slug).maybeSingle();
   if (error || !s) { body.replaceChildren(h("p", { class: "mut" }, error ? "Impossible de charger la boutique. Vérifie ta connexion." : "Cette boutique n’existe pas ou n’est plus disponible.")); return; }
-  const { data: prods } = await sb.from("products").select("*").eq("shop_id", s.id).order("created_at", { ascending: false });
+  // Les produits du panier sont chargés d'abord ; les autres arrivent page par page
+  const prods = [], keep = list => list.forEach(p => { if (!prods.some(x => x.id === p.id)) prods.push(p); });
+  const ids = Object.keys(cartGet(s.id));
+  if (ids.length) {
+    const c = await sb.from("products").select("*").eq("shop_id", s.id).in("id", ids);
+    if (c.error) { body.replaceChildren(h("p", { class: "mut" }, "Impossible de charger la boutique. Vérifie ta connexion.")); return; }
+    keep(c.data);
+  }
   const link = shopLink(s.slug), mine = !!me && s.owner_id === me.id;
   const head = h("div", { style: "display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center" },
     av(s.name, pubUrl(s.logo_path), 88),
@@ -2862,17 +2903,16 @@ async function shopView(slug, back) {
     draw();
     return box;
   };
-  const items = (prods || []).map(pr => h("div", { class: "row", style: "padding:10px 0;align-items:flex-start;opacity:" + (pr.available ? 1 : .55) },
-    thumbEl(pr, 84),
-    h("div", { class: "grow" }, h("div", { style: "font-weight:600" }, pr.name),
-      h("div", { style: "color:var(--gl);font-weight:600" }, money(pr.price, s.currency)),
-      pr.description && h("div", { class: "mut", style: "font-size:14px" }, pr.description),
-      !pr.available && h("div", { class: "mut", style: "font-size:13px" }, "Indisponible"),
-      canBuy && pr.available ? ctl(pr) : null,
-      h("button", { class: "btn alt", style: "height:32px;padding:0;font-size:13px;text-align:left", onclick: () => productShareSheet(s, pr) }, "Partager ce produit"))));
-  body.replaceChildren(head, ...info, acts,
-    h("div", { style: "font-weight:600;margin-top:8px" }, "Catalogue (" + items.length + ")"),
-    ...(items.length ? items : [h("p", { class: "mut" }, "Pas encore de produits.")]));
+  const card = pr => h("div", { style: "display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;opacity:" + (pr.available ? 1 : .55) },
+    thumbEl(pr, 140),
+    h("div", { style: "font-weight:600;overflow-wrap:anywhere" }, pr.name),
+    h("div", { style: "color:var(--gl);font-weight:600" }, money(pr.price, s.currency)),
+    pr.description && h("div", { class: "mut", style: "font-size:13px;overflow-wrap:anywhere" }, pr.description),
+    !pr.available && h("div", { class: "mut", style: "font-size:13px" }, "Indisponible"),
+    canBuy && pr.available ? ctl(pr) : null,
+    h("button", { class: "btn alt", style: "height:32px;padding:0;font-size:13px", onclick: () => productShareSheet(s, pr) }, "Partager"));
+  const cat = catalog(s.id, card, "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px", "Pas encore de produits.", keep);
+  body.replaceChildren(head, ...info, acts, cat.title, ...cat.nodes);
   $.append(bar); upBar();
 }
 
@@ -3172,17 +3212,16 @@ function shopForm(s) {
 }
 
 async function productsPanel(s, box) {
-  const { data, error } = await sb.from("products").select("*").eq("shop_id", s.id).order("created_at", { ascending: false });
-  if (error) { box.replaceChildren(h("p", { class: "err" }, "Impossible de charger le catalogue.")); return; }
-  const list = data || [], refresh = () => productsPanel(s, box);
+  const refresh = () => productsPanel(s, box);
+  const card = pr => h("button", { class: "row", style: "padding:8px 0;opacity:" + (pr.available ? 1 : .55), onclick: () => productForm(s, pr, refresh) },
+    thumbEl(pr), h("div", { class: "grow" }, h("div", { class: "ell", style: "font-weight:600" }, pr.name),
+      h("div", { class: "mut" }, money(pr.price, s.currency) + (pr.available ? "" : " · indisponible"))));
+  const cat = catalog(s.id, card, "", "Ajoute ton premier produit avec un nom, un prix et une photo.");
   box.replaceChildren(
     h("div", { style: "display:flex;align-items:center;gap:8px;margin-top:6px" },
-      h("div", { style: "font-weight:600;flex:1" }, "Catalogue (" + list.length + "/100)"),
+      h("div", { style: "flex:1" }, cat.title),
       h("button", { class: "btn", style: "height:38px;padding:0 12px;font-size:14px", onclick: () => productForm(s, null, refresh) }, "Ajouter")),
-    ...(list.length ? list.map(pr => h("button", { class: "row", style: "padding:8px 0;opacity:" + (pr.available ? 1 : .55), onclick: () => productForm(s, pr, refresh) },
-      thumbEl(pr), h("div", { class: "grow" }, h("div", { class: "ell", style: "font-weight:600" }, pr.name),
-        h("div", { class: "mut" }, money(pr.price, s.currency) + (pr.available ? "" : " · indisponible")))))
-      : [h("p", { class: "mut" }, "Ajoute ton premier produit avec un nom, un prix et une photo.")]));
+    ...cat.nodes);
 }
 
 function productForm(s, pr, done) {
@@ -3226,7 +3265,7 @@ function productForm(s, pr, done) {
       const r = pr ? await sb.from("products").update(row).eq("id", pr.id) : await sb.from("products").insert({ ...row, shop_id: s.id });
       if (r.error) throw r.error;
       sh.remove(); done();
-    } catch (e) { save.disabled = false; toast("Enregistrement impossible (réseau ou limite de 100 produits)."); }
+    } catch (e) { save.disabled = false; toast("Enregistrement impossible (vérifie ta connexion)."); }
   };
 }
 
